@@ -13,7 +13,6 @@ time.
 
 #### *Stretch:* Topic labelling with an LLM; coherence-metric evaluation.
 
-
-- [ ] **GPU Access Arranged:** 
-  - **Primary Compute:** [e.g., Google Colab T4/V100 / Local NVIDIA RTX 3080 / University Cluster / Kaggle Code Environment]
-  - **Fallback Compute:** [e.g., CPU baseline or Google Colab Pro]
+ **Compute Access:** 
+  - **Primary Compute:** Local CPU [e.g. Apple M1] 
+  - **Fallback Compute:** Google Colab Free Tier if local processing becomes too slow
