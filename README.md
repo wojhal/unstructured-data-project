@@ -16,3 +16,43 @@ time.
  **Compute Access:** 
   - **Primary Compute:** Local CPU [e.g. Apple M1] 
   - **Fallback Compute:** Google Colab Free Tier if local processing becomes too slow
+  
+#### *Team and roles:*
+
+| Person | Main role | Owns |
+| --- | --- | --- |
+| Wojtek | Team Lead, experiment tracking | Repo and branches, task board, tracking wrapper, final integration and slides |
+| Arek | Data Engineer, approach A | Data download and cleaning, train/val/test split, embeddings, UMAP + HDBSCAN |
+| Michal R | Modeler | Classical baselines (TF-IDF + LDA / k-means), approach B (second encoder) |
+| Michal S | Analyst | Evaluation metrics, model comparison, error analysis, interpretability |
+| Oliwier | Analyst / Communicator | EDA notebook, topic trend plots, slide design |
+
+Everyone helps wherever needed; the roles say who is responsible for what.
+
+#### *How to obtain the data:*
+
+The raw file is about 5.7 GB and is **not stored in git** (`data/raw/` is in `.gitignore`). Every team member downloads it once:
+
+1. **Option A, Kaggle CLI.** Create an API token in your Kaggle account settings and save it as `~/.kaggle/kaggle.json` (never commit it). Then, from the repository root:
+   ```bash
+   kaggle datasets download -d Cornell-University/arxiv -p data/raw --unzip
+   ```
+2. **Option B, manual.** Open the Kaggle link above, click *Download*, unzip the archive and move the file into `data/raw/`.
+3. Check that this file exists: `data/raw/arxiv-metadata-oai-snapshot.json` (one JSON record per line).
+
+Smaller files you may use instead of the full download:
+- `data/sample/`: 5,000 real cs.LG abstracts, committed to git, for quick development.
+- Cleaned cs.LG corpus (parquet, produced by `src/data.py`): shared on the team Drive, link: **TODO: add link**. Put it in `data/interim/`.
+
+Subset used in the project: category `cs.LG`, papers first submitted in 2018 or later (date taken from the first version, not `update_date`). Train/val/test split: 80/10/10, stratified by year, seed 42, ids in the repository.
+
+#### *Setup:*
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+#### *Git workflow:*
+
+`main` changes only by a pull request from `develop` at the end of the project. Work on your own branches and open pull requests into `develop` with one review. Logic lives in `src/`; notebooks only call it. Never commit `data/raw/`, `data/interim/` or `models/`.
