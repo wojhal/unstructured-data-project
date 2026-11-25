@@ -25,7 +25,7 @@ time.
 | Arek | Data Engineer, approach A | Data download and cleaning, train/val/test split, embeddings, UMAP + HDBSCAN |
 | Michal R | Modeler | Classical baselines (TF-IDF + LDA / k-means), approach B (second encoder) |
 | Michal S | Analyst | Evaluation metrics, model comparison, error analysis, interpretability |
-| Oliwier | Analyst / Communicator | EDA notebook, topic trend plots, slide design |
+| Oliwier Arent | Analyst / Communicator | EDA notebook, topic trend plots, slide design |
 
 Everyone helps wherever needed; the roles say who is responsible for what.
 
