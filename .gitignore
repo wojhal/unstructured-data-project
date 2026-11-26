@@ -1,7 +1,16 @@
 # Data (texts, images and audio are usually too large for GitHub)
-data/raw/
-data/interim/
-data/processed/
+data/raw/*
+!data/raw/.gitkeep
+data/interim/*
+!data/interim/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+models/*
+!models/.gitkeep
+mlruns/*
+!mlruns/.gitkeep
+
+.history/
 
 # Model checkpoints and weights
 models/
@@ -22,6 +31,8 @@ wandb/
 __pycache__/
 *.pyc
 .env
+.venv/
+venv/
 
 # Jupyter checkpoints
 .ipynb_checkpoints/

@@ -1,23 +1,31 @@
-## Topic 2: *Topic discovery & trend analysis of scientific abstracts*
+# Topic 2: *Topic discovery & trend analysis of scientific abstracts*
 
-#### *Idea:* Cluster a corpus of research abstracts into topics and track how topics rise and fall over
+## Idea
+
+Cluster a corpus of research abstracts into topics and track how topics rise and fall over
 time.
 
-#### *Data:*
+## Data
+
   - **Dataset Name:** arXiv Dataset
   - **Source/URL:** https://www.kaggle.com/datasets/Cornell-University/arxiv?resource=download
   - **License:** CC0: Public Domain
   - **Compliance Note:** Data is in the public domain and permits unrestricted use, modification, and redistribution for our project pipeline without requiring permission.
 
-#### *Methods:* Sentence embeddings+clustering(k-means/HDBSCAN)+UMAPvisualisation; compare with classical LDA; temporal trend plots.
+## Methods
 
-#### *Stretch:* Topic labelling with an LLM; coherence-metric evaluation.
+Sentence embeddings+clustering(k-means/HDBSCAN)+UMAPvisualisation; compare with classical LDA; temporal trend plots.
 
- **Compute Access:** 
+## Stretch 
+
+Topic labelling with an LLM; coherence-metric evaluation.
+
+## Compute Access
+ 
   - **Primary Compute:** Local CPU [e.g. Apple M1] 
   - **Fallback Compute:** Google Colab Free Tier if local processing becomes too slow
   
-#### *Team and roles:*
+## Team and roles
 
 | Person | Main role | Owns |
 | --- | --- | --- |
@@ -25,13 +33,13 @@ time.
 | Arek | Data Engineer, approach A | Data download and cleaning, train/val/test split, embeddings, UMAP + HDBSCAN |
 | Michal R | Modeler | Classical baselines (TF-IDF + LDA / k-means), approach B (second encoder) |
 | Michal S | Analyst | Evaluation metrics, model comparison, error analysis, interpretability |
-| Oliwier | Analyst / Communicator | EDA notebook, topic trend plots, slide design |
+| Oliwier Arent | Analyst / Communicator | EDA notebook, topic trend plots, slide design |
 
 Everyone helps wherever needed; the roles say who is responsible for what.
 
-#### *How to obtain the data:*
+## How to obtain the data:
 
-The raw file is about 5.7 GB and is **not stored in git** (`data/raw/` is in `.gitignore`). Every team member downloads it once:
+The raw file is about 5.7 GB and is **not stored in git** (`data/raw/` is in `.gitignore`). Every team member downloads it once if reproducing from scratch:
 
 1. **Option A, Kaggle CLI.** Create an API token in your Kaggle account settings and save it as `~/.kaggle/kaggle.json` (never commit it). Then, from the repository root:
    ```bash
@@ -39,20 +47,32 @@ The raw file is about 5.7 GB and is **not stored in git** (`data/raw/` is in `.g
    ```
 2. **Option B, manual.** Open the Kaggle link above, click *Download*, unzip the archive and move the file into `data/raw/`.
 3. Check that this file exists: `data/raw/arxiv-metadata-oai-snapshot.json` (one JSON record per line).
+4. **Build the cleaned parquet and 5k sample** (streams the JSON, filters `cs.LG` with `versions[0]['created'] >= 2018`, cleans LaTeX abstracts):
+   ```bash
+   python -m src.data prepare
+   ```
 
 Smaller files you may use instead of the full download:
-- `data/sample/`: 5,000 real cs.LG abstracts, committed to git, for quick development.
-- Cleaned cs.LG corpus (parquet, produced by `src/data.py`): shared on the team Drive, link: **TODO: add link**. Put it in `data/interim/`.
+- `data/sample/arxiv_cs_lg_sample_5k.parquet`: 5,000 real `cs.LG` abstracts (stratified by year, seed 42), committed to git for quick development.
+- `data/interim/arxiv_cs_lg_2018.parquet`: full cleaned `cs.LG` corpus produced by `src/data.py`, shared on the team Drive - link: [Google Drive](https://drive.google.com/drive/folders/1Z3EfU3_aAXfZD6eG_qbFNimITYSYT0iR?usp=share_link). 
+Download `arxiv_cs_lg.parquet` from the folder and put it in `data/interim/`.
 
-Subset used in the project: category `cs.LG`, papers first submitted in 2018 or later (date taken from the first version, not `update_date`). Train/val/test split: 80/10/10, stratified by year, seed 42, ids in the repository.
+The team Drive holds the large files that do not fit in git: the full cleaned corpus `arxiv_cs_lg.parquet` and, later, the cached embeddings. Everything in it is a derived file that can be rebuilt from the raw data. The raw 5.7 GB arXiv file is not on the Drive.
 
-#### *Setup:*
+Subset used in the project: category `cs.LG`, papers first submitted in 2018 or later (date taken from `versions[0]['created']`, not `update_date`). Planned train/val/test split: 80/10/10, stratified by year, seed 42, IDs saved in `data/splits/split_ids.csv`.
+
+## Setup
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-#### *Git workflow:*
+## Project documentation
 
-`main` changes only by a pull request from `develop` at the end of the project. Work on your own branches and open pull requests into `develop` with one review. Logic lives in `src/`; notebooks only call it. Never commit `data/raw/`, `data/interim/` or `models/`.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): how we work together. Branches and their naming, how to open a pull request and who reviews it, rules for notebooks and seeds, which files must never be committed, and the deadlines (gates).
+- [`MLFLOW_TRACKING.md`](MLFLOW_TRACKING.md): how we log experiments. How runs are recorded with `src/tracking.py`, which run logs are committed, the shared names of metrics and parameters, how to open the MLflow UI and how to build the comparison table with `src/compare.py`.
+
+## Git workflow
+
+`main` changes only by a pull request from `develop` at the end of the project. Work on your own branches and open pull requests into `develop` with one review. Logic lives in `src/`; notebooks only call it. Never commit `data/raw/`, `data/interim/` or `models/`. Details are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
