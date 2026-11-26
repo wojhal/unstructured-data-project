@@ -7,6 +7,8 @@ data/processed/*
 !data/processed/.gitkeep
 models/*
 !models/.gitkeep
+mlruns/*
+!mlruns/.gitkeep
 
 # Model checkpoints and weights
 models/
