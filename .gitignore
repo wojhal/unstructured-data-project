@@ -10,6 +10,8 @@ models/*
 mlruns/*
 !mlruns/.gitkeep
 
+.history/
+
 # Model checkpoints and weights
 models/
 *.pt
