@@ -170,7 +170,7 @@ def plot_abstract_length(
     p95 = float(wc.quantile(0.95))
 
     fig, ax = plt.subplots(figsize=(8.5, 4.8))
-    ax.hist(wc, bins=40, color=COLOR_MAIN, alpha=0.8, edgecolor="white", linewidth=0.5)
+    ax.hist(wc, bins=50, color=COLOR_MAIN, alpha=0.8, edgecolor="white", linewidth=0.4)
     ax.axvline(median, color="#0F172A", linestyle="-", linewidth=1.6, label=f"Median: {median:.0f} words")
     ax.axvline(mean, color=COLOR_ACCENT, linestyle="--", linewidth=1.6, label=f"Mean: {mean:.1f} words")
     ax.axvline(p95, color="#DC2626", linestyle=":", linewidth=1.5, label=f"95th pct: {p95:.0f} words")
@@ -314,7 +314,7 @@ def plot_top_categories(
             color="#1E293B",
         )
 
-    ax.set_xlim(0, max_val * 1.24)
+    ax.set_xlim(0, max_val * 1.28)
     ax.set_title(f"Top {top_n} arXiv Categories (All Assigned Tags)", fontsize=12, fontweight="bold", pad=10)
     ax.set_xlabel("Number of papers")
     ax.set_ylabel("arXiv category")
@@ -351,9 +351,10 @@ def plot_primary_and_crosslisting(
             va="center",
             fontsize=8.5,
         )
-    ax1.set_xlim(0, max1 * 1.32)
+    ax1.set_xlim(0, max1 * 1.38)
     ax1.set_title(f"Top {top_n} Primary Categories", fontsize=11, fontweight="bold")
     ax1.set_xlabel("Number of papers")
+    ax1.xaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
     ax1.grid(axis="x", linestyle="--", alpha=0.35)
@@ -368,12 +369,13 @@ def plot_primary_and_crosslisting(
             f"{val:,}",
             ha="center",
             va="bottom",
-            fontsize=8.5,
+            fontsize=8,
         )
     ax2.set_ylim(0, max2 * 1.14)
     ax2.set_title("Categories Assigned per Paper", fontsize=11, fontweight="bold")
     ax2.set_xlabel("Number of category tags")
     ax2.set_ylabel("Number of papers")
+    ax2.yaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
     _style_axes(ax2)
 
     fig.tight_layout()
