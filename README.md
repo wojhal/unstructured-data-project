@@ -61,6 +61,15 @@ The team Drive holds the large files that do not fit in git: the full cleaned co
 
 Subset used in the project: category `cs.LG`, papers first submitted in 2018 or later (date taken from `versions[0]['created']`, not `update_date`). Planned train/val/test split: 80/10/10, stratified by year, seed 42, IDs saved in `data/splits/split_ids.csv`.
 
+Split sizes (after removing duplicates): train 220924 / val 27615 / test 27616 (total 276155).
+
+| Split | Papers | Share |
+| --- | ---: | ---: |
+| `train` | 220924 | 80% |
+| `val` | 27615 | 10% |
+| `test` | 27616 | 10% |
+| **Total** | **276155** | **100%** |
+
 ## Setup
 
 ```bash
