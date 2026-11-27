@@ -32,7 +32,6 @@ shap>=0.44
 
 # Experiment tracking
 mlflow>=2.9
-wandb>=0.16         # alternative to MLflow
 
 # Optional: LLM topic labels (T13). Needs OPENAI_API_KEY in the environment.
 openai>=1.30
