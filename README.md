@@ -55,9 +55,9 @@ The raw file is about 5.7 GB and is **not stored in git** (`data/raw/` is in `.g
 Smaller files you may use instead of the full download:
 - `data/sample/arxiv_cs_lg_sample_5k.parquet`: 5,000 real `cs.LG` abstracts (stratified by year, seed 42), committed to git for quick development.
 - `data/interim/arxiv_cs_lg_2018.parquet`: full cleaned `cs.LG` corpus produced by `src/data.py`, shared on the team Drive - link: [Google Drive](https://drive.google.com/drive/folders/1Z3EfU3_aAXfZD6eG_qbFNimITYSYT0iR?usp=share_link). 
-Download `arxiv_cs_lg.parquet` from the folder and put it in `data/interim/`.
+Download `arxiv_cs_lg_2018.parquet` from the folder and put it in `data/interim/`.
 
-The team Drive holds the large files that do not fit in git: the full cleaned corpus `arxiv_cs_lg.parquet` and, later, the cached embeddings. Everything in it is a derived file that can be rebuilt from the raw data. The raw 5.7 GB arXiv file is not on the Drive.
+The team Drive holds the large files that do not fit in git: the full cleaned corpus `arxiv_cs_lg_2018.parquet` and, later, the cached embeddings. Everything in it is a derived file that can be rebuilt from the raw data. The raw 5.7 GB arXiv file is not on the Drive.
 
 Subset used in the project: category `cs.LG`, papers first submitted in 2018 or later (date taken from `versions[0]['created']`, not `update_date`). Planned train/val/test split: 80/10/10, stratified by year, seed 42, IDs saved in `data/splits/split_ids.csv`.
 

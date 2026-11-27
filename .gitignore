@@ -5,8 +5,6 @@ data/interim/*
 !data/interim/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
-models/*
-!models/.gitkeep
 mlruns/*
 !mlruns/.gitkeep
 
@@ -24,14 +22,12 @@ models/
 *.h5
 
 # Experiment tracking
-wandb/
 # mlruns/          # uncomment if logged artifacts become too large
 
 # Python
 __pycache__/
 *.pyc
 .env
-.venv/
 venv/
 
 # Jupyter checkpoints
@@ -40,5 +36,3 @@ venv/
 # OS files
 .DS_Store
 Thumbs.db
-
-.venv/
