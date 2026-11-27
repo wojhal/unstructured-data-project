@@ -10,6 +10,7 @@ Covers:
 from __future__ import annotations
 
 import argparse
+from datetime import timezone
 import email.utils
 import json
 import os
@@ -97,7 +98,7 @@ def parse_first_version_date(doc: dict[str, Any]) -> pd.Timestamp | None:
     try:
         dt = email.utils.parsedate_to_datetime(created_raw)
         if dt.tzinfo is not None:
-            dt = dt.astimezone(tz=None).replace(tzinfo=None)
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
         return pd.Timestamp(dt)
     except (TypeError, ValueError):
         parsed = pd.to_datetime(created_raw, utc=True, errors="coerce")
