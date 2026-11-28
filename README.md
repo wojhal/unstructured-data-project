@@ -77,6 +77,38 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## *Generating embeddings (Colab / Kaggle GPU):*
+
+Dense embeddings are computed via `src/features.py` (`embed_corpus(texts, model_name='all-MiniLM-L6-v2', device=None)`), which auto-detects **CUDA**, **Apple MPS**, or **CPU**, outputs `float32` L2-normalized vectors, and caches both `embeddings_<model>.npy` and aligned `embeddings_<model>_ids.npy` in the exact row order of `load_with_splits()`.
+
+Computing the embeddings takes hours on a laptop CPU and minutes on a GPU, so one person runs it on Colab and everyone else downloads the result from the shared Drive folder.
+
+To compute embeddings on Google Colab (T4 GPU):
+
+1. Open a Colab notebook and select **Runtime → Change runtime type → T4 GPU**.
+2. Mount Google Drive, clone the repository, and install dependencies:
+   ```python
+   from google.colab import drive
+   drive.mount("/content/drive")
+
+   !git clone -b develop https://github.com/wojhal/unstructured-data-project.git unstructured-data-project
+   %cd unstructured-data-project
+   !pip install -q sentence-transformers pyarrow
+   ```
+3. Run the CLI pointing `--cache-dir` to the shared Drive folder:
+   ```bash
+   !python -m src.features \
+     --data "/content/drive/MyDrive/unstructured-data-project/arxiv_cs_lg_2018.parquet" \
+     --split-ids data/splits/split_ids.csv \
+     --model all-MiniLM-L6-v2 \
+     --cache-dir "/content/drive/MyDrive/unstructured-data-project/embeddings" \
+     --batch-size 256 \
+     --chunk-size 25000
+   ```
+   If the session is interrupted, run the same command again. It resumes from the saved chunks.
+4. For Approach B, reuse the same command with `--model all-mpnet-base-v2` or `--model allenai-specter`.
+5. Locally, download `embeddings_all-MiniLM-L6-v2.npy` and `embeddings_all-MiniLM-L6-v2_ids.npy` from the Drive folder and place them in `data/interim/embeddings/`. These files are not committed to git. Load them with `load_cached_embeddings()` from `src/features.py`.
+
 ## Project documentation
 
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): how we work together. Branches and their naming, how to open a pull request and who reviews it, rules for notebooks and seeds, which files must never be committed, and the deadlines (gates).
