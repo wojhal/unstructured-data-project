@@ -1,8 +1,8 @@
 """Topic trend analysis and visualization utilities (T12).
 
-Computes quarterly topic counts, yearly topic shares, and rising/falling
-topic growth tables between two fixed periods using first-version dates
-(never `update_date`).
+Computes quarterly (or monthly/yearly) topic counts, yearly topic shares,
+and rising/falling topic growth tables between two fixed periods using
+first-version submission dates (never `update_date`).
 """
 
 from __future__ import annotations
@@ -48,25 +48,35 @@ def _resolve_topic_column(df: pd.DataFrame, topic_col: str | None) -> str:
     )
 
 
+def _normalize_topic_series(series: pd.Series) -> tuple[pd.Series, bool]:
+    """Keep integer topic ids as int, and string stand-ins (e.g. primary_category) as str."""
+    if pd.api.types.is_bool_dtype(series):
+        return series.astype(str), False
+    if pd.api.types.is_numeric_dtype(series):
+        return series.astype(int), True
+    return series.astype(str).str.strip(), False
+
+
 def _format_topic_labels(
-    topic_ids: list[int],
+    topic_ids: list[Any],
     df: pd.DataFrame,
     topic_col: str,
-    topic_labels: dict[int, str] | None = None,
-) -> dict[int, str]:
+    is_numeric: bool,
+    topic_labels: dict[Any, Any] | None = None,
+) -> dict[Any, str]:
     """Build concise display labels per topic id from an explicit dict or dataframe column."""
-    labels: dict[int, str] = {}
+    labels: dict[Any, str] = {}
 
     if topic_labels:
         for k, v in topic_labels.items():
-            tid = int(k)
+            key = int(k) if is_numeric else str(k).strip()
             if isinstance(v, (list, tuple)):
-                labels[tid] = f"T{tid}: " + ", ".join(str(w) for w in v[:3])
+                prefix = f"T{key}: " if is_numeric else f"{key}: "
+                labels[key] = prefix + ", ".join(str(w) for w in v[:3])
             else:
                 text = str(v).strip()
-                labels[tid] = text if text else f"Topic {tid}"
+                labels[key] = text if text else (f"Topic {key}" if is_numeric else str(key))
 
-    # Fill missing labels from an optional label/keywords column on df
     for col in ("topic_label", "topic_name", "keywords"):
         if col in df.columns:
             inferred = (
@@ -76,54 +86,36 @@ def _format_topic_labels(
                 .set_index(topic_col)[col]
             )
             for tid_raw, val in inferred.items():
-                tid = int(tid_raw)
-                if tid not in labels and str(val).strip():
-                    labels[tid] = str(val).strip()
+                key = int(tid_raw) if is_numeric else str(tid_raw).strip()
+                if key not in labels and str(val).strip():
+                    labels[key] = str(val).strip()
 
     for tid in topic_ids:
-        labels.setdefault(int(tid), f"Topic {int(tid)}")
+        default_lbl = f"Topic {tid}" if is_numeric else str(tid)
+        labels.setdefault(tid, default_lbl)
     return labels
 
 
-def _is_partial_quarter(max_date: pd.Timestamp, min_days_missing: int = 15) -> bool:
-    quarter_end = max_date.to_period("Q").end_time.normalize()
-    return (quarter_end - max_date.normalize()).days >= min_days_missing
+def _is_partial_period(max_date: pd.Timestamp, freq: str = "Q") -> bool:
+    norm_freq = freq.upper()
+    if norm_freq == "Q":
+        period_end = max_date.to_period("Q").end_time.normalize()
+        return (period_end - max_date.normalize()).days >= 15
+    if norm_freq == "M":
+        period_end = max_date.to_period("M").end_time.normalize()
+        return (period_end - max_date.normalize()).days >= 5
+    if norm_freq in ("Y", "A"):
+        return max_date.month < 12 or max_date.day < 15
+    return False
 
 
-def topic_trends(
+def _prepare_work_frame(
     df: pd.DataFrame,
-    topic_col: str | None = None,
-    date_col: str = "date",
-    topic_labels: dict[int, str] | None = None,
-    early_period: tuple[int, int] = (2018, 2020),
-    late_period: tuple[int, int] = (2024, 2026),
-    exclude_noise: bool = True,
-    noise_label: int = -1,
-    min_topic_docs: int = 1,
-    drop_partial_quarter: bool = True,
-) -> dict[str, Any]:
-    """Compute quarterly counts, yearly shares, and rising/falling topic growth tables.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Corpus table containing first-version `date` and a topic assignment column.
-    topic_col : str | None
-        Column with integer topic ids. Auto-detected if None.
-    date_col : str
-        First-version date column (`versions[0].created`). Fails loudly if missing.
-    topic_labels : dict[int, str | list[str]] | None
-        Optional mapping from topic_id to human label or list of top keywords.
-    early_period, late_period : tuple[int, int]
-        Inclusive year bounds compared for topic share growth.
-    exclude_noise : bool
-        If True, drop `noise_label` (-1 from HDBSCAN) before computing shares and rankings.
-    min_topic_docs : int
-        Minimum total documents for a topic to appear in the growth table.
-    drop_partial_quarter : bool
-        If True, drop an incomplete trailing quarter (e.g. snapshot ending mid-quarter)
-        from `quarterly_counts` so raw count plots do not show an artificial end drop.
-    """
+    topic_col: str | None,
+    date_col: str,
+    exclude_noise: bool,
+    noise_label: Any,
+) -> tuple[pd.DataFrame, pd.DataFrame, str, bool, dict[str, Any]]:
     if date_col not in df.columns:
         raise ValueError(
             f"Date column '{date_col}' not found. Trend analysis requires the first-version "
@@ -131,22 +123,23 @@ def topic_trends(
         )
     tcol = _resolve_topic_column(df, topic_col)
 
-    work = df[[date_col, tcol]].copy()
+    cols = [date_col, tcol]
     for extra in ("topic_label", "topic_name", "keywords"):
-        if extra in df.columns:
-            work[extra] = df[extra]
+        if extra in df.columns and extra not in cols:
+            cols.append(extra)
 
+    work = df[cols].copy()
     work[date_col] = pd.to_datetime(work[date_col], errors="coerce")
     work = work.dropna(subset=[date_col, tcol]).copy()
     if work.empty:
         raise ValueError("No valid rows remain after dropping missing dates/topics.")
 
-    work[tcol] = work[tcol].astype(int)
+    work[tcol], is_numeric = _normalize_topic_series(work[tcol])
     work["year"] = work[date_col].dt.year.astype(int)
-    work["year_quarter"] = work[date_col].dt.to_period("Q").astype(str)
 
     n_docs = len(work)
-    noise_mask = work[tcol] == noise_label
+    noise_val = int(noise_label) if is_numeric and isinstance(noise_label, (int, np.integer)) else str(noise_label)
+    noise_mask = work[tcol] == noise_val
     n_noise = int(noise_mask.sum())
     noise_by_year = (
         work.assign(is_noise=noise_mask)
@@ -161,47 +154,55 @@ def topic_trends(
     if active.empty:
         raise ValueError("All documents were labeled as noise; cannot compute topic trends.")
 
-    # Quarterly counts (drop incomplete trailing quarter if requested)
-    max_date = active[date_col].max()
-    dropped_quarter: str | None = None
-    q_source = active
-    if drop_partial_quarter and _is_partial_quarter(max_date):
-        last_q = str(max_date.to_period("Q"))
-        if active["year_quarter"].nunique() > 1:
-            q_source = active[active["year_quarter"] != last_q]
-            dropped_quarter = last_q
+    noise_summary = {
+        "noise_docs": n_noise,
+        "noise_share_pct": round(n_noise / n_docs * 100.0, 2),
+        "by_year": noise_by_year,
+    }
+    return work, active, tcol, is_numeric, noise_summary
 
-    quarterly_counts = (
-        q_source.groupby(["year_quarter", tcol])
-        .size()
-        .unstack(fill_value=0)
-        .sort_index()
+
+def rising_falling(
+    df: pd.DataFrame,
+    topic_col: str | None = None,
+    period_a: tuple[int, int] = (2019, 2021),
+    period_b: tuple[int, int] = (2023, 2025),
+    date_col: str = "date",
+    topic_labels: dict[Any, Any] | None = None,
+    exclude_noise: bool = True,
+    noise_label: Any = -1,
+    min_topic_docs: int = 1,
+) -> pd.DataFrame:
+    """Compute percentage-point share change between two inclusive year periods.
+
+    Returns a DataFrame sorted descending by `share_change_pp` (rising topics first,
+    falling topics last). Supports both integer topic IDs and string labels such as
+    `primary_category`.
+    """
+    _, active, tcol, is_numeric, _ = _prepare_work_frame(
+        df=df,
+        topic_col=topic_col,
+        date_col=date_col,
+        exclude_noise=exclude_noise,
+        noise_label=noise_label,
     )
 
-    # Yearly counts and yearly share (%) among active documents
-    yearly_counts = (
-        active.groupby(["year", tcol]).size().unstack(fill_value=0).sort_index()
-    )
-    yearly_totals = yearly_counts.sum(axis=1)
-    yearly_share = yearly_counts.div(yearly_totals, axis=0) * 100.0
-
-    # Growth between the two fixed periods (pooled share of active documents)
-    early_mask = active["year"].between(early_period[0], early_period[1])
-    late_mask = active["year"].between(late_period[0], late_period[1])
+    early_mask = active["year"].between(period_a[0], period_a[1])
+    late_mask = active["year"].between(period_b[0], period_b[1])
     early_total = int(early_mask.sum())
     late_total = int(late_mask.sum())
     if early_total == 0 or late_total == 0:
         raise ValueError(
-            f"Empty comparison period: early {early_period} has {early_total} docs, "
-            f"late {late_period} has {late_total} docs."
+            f"Empty comparison period: period_a {period_a} has {early_total} docs, "
+            f"period_b {period_b} has {late_total} docs."
         )
 
     early_counts = active.loc[early_mask, tcol].value_counts()
     late_counts = active.loc[late_mask, tcol].value_counts()
     total_counts = active[tcol].value_counts()
 
-    topic_ids = sorted(int(tid) for tid in total_counts.index)
-    labels_map = _format_topic_labels(topic_ids, active, tcol, topic_labels)
+    topic_ids = sorted(total_counts.index.tolist())
+    labels_map = _format_topic_labels(topic_ids, active, tcol, is_numeric, topic_labels)
 
     rows = []
     for tid in topic_ids:
@@ -230,10 +231,107 @@ def topic_trends(
             }
         )
 
-    growth_table = (
+    return (
         pd.DataFrame(rows)
         .sort_values("share_change_pp", ascending=False)
         .reset_index(drop=True)
+    )
+
+
+def topic_trends(
+    df: pd.DataFrame,
+    topic_col: str | None = None,
+    freq: str = "Q",
+    date_col: str = "date",
+    topic_labels: dict[Any, Any] | None = None,
+    early_period: tuple[int, int] = (2019, 2021),
+    late_period: tuple[int, int] = (2023, 2025),
+    exclude_noise: bool = True,
+    noise_label: Any = -1,
+    min_topic_docs: int = 1,
+    drop_partial_quarter: bool = True,
+    drop_partial_year: bool = True,
+) -> dict[str, Any]:
+    """Compute periodic counts, yearly shares, and rising/falling topic growth tables.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Corpus table containing first-version `date` and a topic column (integer topic
+        IDs or string stand-ins such as `primary_category`).
+    topic_col : str | None
+        Column with topic assignments. Auto-detected if None.
+    freq : str
+        Pandas period frequency for `period_counts` / `quarterly_counts` (default `'Q'`).
+    date_col : str
+        First-version date column (`versions[0].created`). Fails loudly if missing.
+    topic_labels : dict[Any, str | list[str]] | None
+        Optional mapping from topic id/code to display label or list of top keywords.
+    early_period, late_period : tuple[int, int]
+        Inclusive year bounds passed to `rising_falling()`.
+    exclude_noise : bool
+        If True, drop `noise_label` (-1 from HDBSCAN) before computing shares and rankings.
+    min_topic_docs : int
+        Minimum total documents for a topic to appear in the growth table.
+    drop_partial_quarter : bool
+        If True, drop an incomplete trailing period (e.g. `2026Q4` when data ends Oct 15).
+    drop_partial_year : bool
+        If True, drop an incomplete trailing year (e.g. `2026` when data ends Oct 15)
+        from `yearly_counts` and `yearly_share`. If False, keep it and flag it in `meta`.
+    """
+    work, active, tcol, is_numeric, noise_summary = _prepare_work_frame(
+        df=df,
+        topic_col=topic_col,
+        date_col=date_col,
+        exclude_noise=exclude_noise,
+        noise_label=noise_label,
+    )
+
+    norm_freq = freq.upper()
+    active["period"] = active[date_col].dt.to_period(norm_freq).astype(str)
+    max_date = active[date_col].max()
+
+    # Periodic counts (quarterly by default), dropping incomplete trailing period if requested
+    dropped_period: str | None = None
+    p_source = active
+    if drop_partial_quarter and _is_partial_period(max_date, freq=norm_freq):
+        last_p = str(max_date.to_period(norm_freq))
+        if active["period"].nunique() > 1:
+            p_source = active[active["period"] != last_p]
+            dropped_period = last_p
+
+    period_counts = (
+        p_source.groupby(["period", tcol])
+        .size()
+        .unstack(fill_value=0)
+        .sort_index()
+    )
+
+    # Yearly counts and yearly share (%) among active documents
+    partial_year: int | None = None
+    dropped_year: int | None = None
+    y_source = active
+    if _is_partial_period(max_date, freq="Y"):
+        partial_year = int(max_date.year)
+        if drop_partial_year and active["year"].nunique() > 1:
+            y_source = active[active["year"] != partial_year]
+            dropped_year = partial_year
+
+    yearly_counts = (
+        y_source.groupby(["year", tcol]).size().unstack(fill_value=0).sort_index()
+    )
+    yearly_totals = yearly_counts.sum(axis=1)
+    yearly_share = yearly_counts.div(yearly_totals, axis=0) * 100.0
+
+    growth_table = rising_falling(
+        df=active,
+        topic_col=tcol,
+        period_a=early_period,
+        period_b=late_period,
+        date_col=date_col,
+        topic_labels=topic_labels,
+        exclude_noise=False,
+        min_topic_docs=min_topic_docs,
     )
     rising = growth_table[growth_table["share_change_pp"] > 0].reset_index(drop=True)
     falling = (
@@ -242,28 +340,31 @@ def topic_trends(
         .reset_index(drop=True)
     )
 
+    topic_ids = sorted(active[tcol].unique().tolist())
+    labels_map = _format_topic_labels(topic_ids, active, tcol, is_numeric, topic_labels)
+
     return {
-        "quarterly_counts": quarterly_counts,
+        "quarterly_counts": period_counts,
+        "period_counts": period_counts,
         "yearly_counts": yearly_counts,
         "yearly_share": yearly_share,
         "growth_table": growth_table,
         "rising": rising,
         "falling": falling,
         "labels": labels_map,
-        "noise_summary": {
-            "noise_docs": n_noise,
-            "noise_share_pct": round(n_noise / n_docs * 100.0, 2),
-            "by_year": noise_by_year,
-        },
+        "noise_summary": noise_summary,
         "meta": {
-            "n_docs": n_docs,
+            "n_docs": len(work),
             "n_active_docs": len(active),
             "n_topics": len(topic_ids),
+            "freq": norm_freq,
             "date_min": str(active[date_col].min().date()),
             "date_max": str(max_date.date()),
             "early_period": early_period,
             "late_period": late_period,
-            "dropped_partial_quarter": dropped_quarter,
+            "dropped_partial_quarter": dropped_period,
+            "dropped_partial_year": dropped_year,
+            "partial_year": partial_year,
         },
     }
 
@@ -289,21 +390,21 @@ def _truncate(text: str, max_len: int = 42) -> str:
 def plot_quarterly_counts(
     trends: dict[str, Any],
     top_k: int = 6,
-    topic_ids: list[int] | None = None,
+    topic_ids: list[Any] | None = None,
     out_path: Path | None = None,
 ) -> plt.Figure:
-    """Line chart of quarterly paper counts for selected or largest topics."""
+    """Line chart of periodic (default quarterly) paper counts for top or chosen topics."""
     q_counts: pd.DataFrame = trends["quarterly_counts"]
-    labels: dict[int, str] = trends["labels"]
+    labels: dict[Any, str] = trends["labels"]
     meta: dict[str, Any] = trends["meta"]
 
     if topic_ids is None:
         chosen = q_counts.sum(axis=0).sort_values(ascending=False).head(top_k).index.tolist()
     else:
-        chosen = [int(t) for t in topic_ids if int(t) in q_counts.columns]
+        chosen = [t for t in topic_ids if t in q_counts.columns]
 
-    quarters = q_counts.index.tolist()
-    x = np.arange(len(quarters))
+    periods = q_counts.index.tolist()
+    x = np.arange(len(periods))
 
     fig, ax = plt.subplots(figsize=(10.5, 5.0))
     for i, tid in enumerate(chosen):
@@ -313,25 +414,25 @@ def plot_quarterly_counts(
             q_counts[tid].to_numpy(),
             linewidth=2.0,
             color=color,
-            label=_truncate(labels.get(int(tid), f"Topic {tid}")),
+            label=_truncate(labels.get(tid, str(tid))),
         )
 
-    # Show Q1 labels (or every step on short spans) to keep the x-axis readable
-    tick_idx = [i for i, q in enumerate(quarters) if q.endswith("Q1")]
+    tick_idx = [i for i, p in enumerate(periods) if p.endswith("Q1") or p.endswith("-01")]
     if len(tick_idx) < 2:
-        step = max(1, len(quarters) // 8)
-        tick_idx = list(range(0, len(quarters), step))
+        step = max(1, len(periods) // 8)
+        tick_idx = list(range(0, len(periods), step))
     ax.set_xticks(tick_idx)
-    ax.set_xticklabels([quarters[i] for i in tick_idx])
+    ax.set_xticklabels([periods[i] for i in tick_idx])
 
+    freq_label = "Quarterly" if meta.get("freq", "Q") == "Q" else f"Periodic ({meta.get('freq')})"
     ax.set_title(
-        f"Quarterly Paper Counts: Top {len(chosen)} Topics (First Submission Date)",
+        f"{freq_label} Paper Counts: Top {len(chosen)} Topics (First Submission Date)",
         fontsize=12,
         fontweight="bold",
         pad=10,
     )
-    ax.set_xlabel("Quarter (versions[0].created)")
-    ax.set_ylabel("Papers per quarter")
+    ax.set_xlabel("Period (versions[0].created)")
+    ax.set_ylabel("Papers per period")
     ax.yaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
     _style_axes(ax)
     ax.legend(
@@ -344,7 +445,7 @@ def plot_quarterly_counts(
 
     if meta.get("dropped_partial_quarter"):
         ax.annotate(
-            f"Note: partial trailing quarter {meta['dropped_partial_quarter']} excluded "
+            f"Note: incomplete trailing period {meta['dropped_partial_quarter']} excluded "
             f"(snapshot through {meta['date_max']}).",
             xy=(0.0, -0.16),
             xycoords="axes fraction",
@@ -367,15 +468,22 @@ def plot_yearly_share_trends(
     rising: pd.DataFrame = trends["rising"].head(top_n)
     falling: pd.DataFrame = trends["falling"].head(top_n)
     meta: dict[str, Any] = trends["meta"]
+
     years = yearly_share.index.to_numpy()
+    partial_yr = meta.get("partial_year")
+    dropped_yr = meta.get("dropped_partial_year")
+    year_labels = [
+        f"{y}*" if (partial_yr is not None and dropped_yr is None and int(y) == partial_yr) else str(y)
+        for y in years
+    ]
+
     e0, e1 = meta["early_period"]
     l0, l1 = meta["late_period"]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 5.8), sharey=True)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 5.9), sharey=True)
 
-    # Left: Rising topics
     for i, (_, row) in enumerate(rising.iterrows()):
-        tid = int(row["topic_id"])
+        tid = row["topic_id"]
         lbl = f"{_truncate(row['label'], 38)} ({row['share_change_pp']:+.1f} pp)"
         ax1.plot(
             years,
@@ -390,6 +498,7 @@ def plot_yearly_share_trends(
     ax1.set_xlabel("First-version year")
     ax1.set_ylabel("Share of active papers (%)")
     ax1.set_xticks(years)
+    ax1.set_xticklabels(year_labels)
     _style_axes(ax1)
     if not rising.empty:
         ax1.legend(
@@ -400,9 +509,8 @@ def plot_yearly_share_trends(
             fontsize=8.5,
         )
 
-    # Right: Falling topics
     for i, (_, row) in enumerate(falling.iterrows()):
-        tid = int(row["topic_id"])
+        tid = row["topic_id"]
         lbl = f"{_truncate(row['label'], 38)} ({row['share_change_pp']:+.1f} pp)"
         ax2.plot(
             years,
@@ -416,6 +524,7 @@ def plot_yearly_share_trends(
     ax2.set_title(f"Top Falling Topics ({e0}-{e1} vs {l0}-{l1})", fontsize=11, fontweight="bold")
     ax2.set_xlabel("First-version year")
     ax2.set_xticks(years)
+    ax2.set_xticklabels(year_labels)
     _style_axes(ax2)
     if not falling.empty:
         ax2.legend(
@@ -426,13 +535,19 @@ def plot_yearly_share_trends(
             fontsize=8.5,
         )
 
+    subtitle = ""
+    if dropped_yr is not None:
+        subtitle = f" (complete years only; partial {dropped_yr} through {meta['date_max']} excluded)"
+    elif partial_yr is not None:
+        subtitle = f" (*{partial_yr} is partial through {meta['date_max']})"
+
     fig.suptitle(
-        "Yearly Topic Share Dynamics (Normalized per Year)",
-        fontsize=12.5,
+        f"Yearly Topic Share Dynamics{subtitle}",
+        fontsize=12,
         fontweight="bold",
         y=0.99,
     )
-    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
     _save_fig(fig, out_path)
     return fig
 
@@ -496,7 +611,7 @@ def _read_table(path: str | Path) -> pd.DataFrame:
     raise ValueError(f"Unsupported file format '{p.suffix}'. Expected .parquet or .csv.")
 
 
-def load_topic_keywords(path: str | Path | None) -> dict[int, str] | None:
+def load_topic_keywords(path: str | Path | None) -> dict[Any, str] | None:
     """Load optional topic labels/keywords from a JSON dict or CSV file."""
     if path is None:
         return None
@@ -506,19 +621,21 @@ def load_topic_keywords(path: str | Path | None) -> dict[int, str] | None:
 
     if p.suffix.lower() == ".json":
         raw = json.loads(p.read_text(encoding="utf-8"))
-        out: dict[int, str] = {}
+        out: dict[Any, str] = {}
         for k, v in raw.items():
-            tid = int(k)
+            key: Any = int(k) if str(k).lstrip("-").isdigit() else str(k)
             if isinstance(v, list):
-                out[tid] = f"T{tid}: " + ", ".join(str(w) for w in v[:3])
+                prefix = f"T{key}: " if isinstance(key, int) else f"{key}: "
+                out[key] = prefix + ", ".join(str(w) for w in v[:3])
             elif isinstance(v, dict):
                 lbl = v.get("label") or v.get("name") or v.get("keywords")
                 if isinstance(lbl, list):
-                    out[tid] = f"T{tid}: " + ", ".join(str(w) for w in lbl[:3])
+                    prefix = f"T{key}: " if isinstance(key, int) else f"{key}: "
+                    out[key] = prefix + ", ".join(str(w) for w in lbl[:3])
                 else:
-                    out[tid] = str(lbl)
+                    out[key] = str(lbl)
             else:
-                out[tid] = str(v)
+                out[key] = str(v)
         return out
 
     if p.suffix.lower() == ".csv":
@@ -527,7 +644,7 @@ def load_topic_keywords(path: str | Path | None) -> dict[int, str] | None:
         lcol = next((c for c in ("label", "topic_label", "name", "keywords") if c in tbl.columns), None)
         if lcol is None:
             raise ValueError(f"No label/keywords column found in {p}.")
-        return {int(r[tcol]): str(r[lcol]) for _, r in tbl.iterrows()}
+        return {r[tcol]: str(r[lcol]) for _, r in tbl.iterrows()}
 
     raise ValueError(f"Unsupported keywords format '{p.suffix}'. Expected .json or .csv.")
 
@@ -539,7 +656,7 @@ def load_corpus_with_topics(
 ) -> pd.DataFrame:
     """Load topic assignments and merge with corpus dates on `id` when needed."""
     topics_df = _read_table(topics_path)
-    tcol = _resolve_topic_column(topics_df, topic_col)
+    _resolve_topic_column(topics_df, topic_col)
 
     if "date" in topics_df.columns:
         return topics_df
@@ -574,13 +691,15 @@ def _build_cli() -> argparse.ArgumentParser:
     )
     parser.add_argument("--keywords", type=Path, default=None, help="Optional JSON/CSV of topic labels or keywords.")
     parser.add_argument("--topic-col", type=str, default=None, help="Topic column name (auto-detected if omitted).")
-    parser.add_argument("--early-start", type=int, default=2018)
-    parser.add_argument("--early-end", type=int, default=2020)
-    parser.add_argument("--late-start", type=int, default=2024)
-    parser.add_argument("--late-end", type=int, default=2026)
+    parser.add_argument("--freq", type=str, default="Q", help="Time bucket frequency (default: Q).")
+    parser.add_argument("--early-start", type=int, default=2019)
+    parser.add_argument("--early-end", type=int, default=2021)
+    parser.add_argument("--late-start", type=int, default=2023)
+    parser.add_argument("--late-end", type=int, default=2025)
     parser.add_argument("--min-docs", type=int, default=50, help="Minimum docs for a topic in the growth table.")
     parser.add_argument("--top-k", type=int, default=6, help="Number of topics on the quarterly counts chart.")
     parser.add_argument("--top-n", type=int, default=5, help="Rising/falling topics per panel on the yearly share chart.")
+    parser.add_argument("--keep-partial-year", action="store_true", help="Keep incomplete trailing year in yearly plots.")
     parser.add_argument("--figures-dir", type=Path, default=Path("reports/figures"))
     parser.add_argument("--table-out", type=Path, default=Path("reports/topic_trends_summary.csv"))
     parser.add_argument("--tex-out", type=Path, default=Path("reports/topic_trends_top.tex"))
@@ -595,10 +714,12 @@ def main() -> None:
     trends = topic_trends(
         df,
         topic_col=args.topic_col,
+        freq=args.freq,
         topic_labels=labels,
         early_period=(args.early_start, args.early_end),
         late_period=(args.late_start, args.late_end),
         min_topic_docs=args.min_docs,
+        drop_partial_year=not args.keep_partial_year,
     )
 
     q_path = args.figures_dir / "trends_quarterly_counts.png"
