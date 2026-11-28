@@ -1,5 +1,9 @@
 
 import numpy as np
+from sklearn.metrics import normalized_mutual_info_score
+from sklearn.metrics import adjusted_rand_score
+from gensim.corpora import Dictionary
+from gensim.models import CoherenceModel
 from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.metrics import silhouette_score
 
@@ -63,4 +67,80 @@ def silhouette_sampled(X, labels, sample_size=10000, seed=42):
         labels_filtered,
         sample_size=sample_size,
         random_state=seed
+    )
+def compute_gensim_npmi(texts, topics_words):
+    """Calculate topic coherence using Gensim c_npmi."""
+
+    tokenized_texts = [
+        text.lower().split() for text in texts
+    ]
+
+    dictionary = Dictionary(tokenized_texts)
+
+    topic_ids = list(topics_words.keys())
+    topics = list(topics_words.values())
+
+    coherence_model = CoherenceModel(
+        topics=topics,
+        texts=tokenized_texts,
+        dictionary=dictionary,
+        coherence="c_npmi",
+        processes=1
+    )
+
+    scores = coherence_model.get_coherence_per_topic()
+
+    topic_scores = {
+        topic_id: float(score)
+        for topic_id, score in zip(topic_ids, scores)
+    }
+
+    mean_score = float(np.mean(scores))
+
+    return mean_score, topic_scores
+
+def compute_topic_diversity(topics_words):
+    """Calculate the proportion of unique topic words."""
+
+    all_words = [
+        word
+        for words in topics_words.values()
+        for word in words
+    ]
+
+    if len(all_words) == 0:
+        return np.nan
+
+    unique_words = set(all_words)
+
+    return len(unique_words) / len(all_words)
+
+def compute_noise_percentage(labels):
+    """Calculate the percentage of noise points."""
+
+    labels = np.asarray(labels)
+
+    if len(labels) == 0:
+        return np.nan
+
+    noise_count = np.sum(labels == -1)
+
+    return float(noise_count / len(labels) * 100)
+
+def compute_nmi(true_labels, predicted_labels):
+    """Calculate Normalized Mutual Information."""
+
+    return float(
+        normalized_mutual_info_score(
+            true_labels, predicted_labels
+        )
+    )
+
+def compute_ari(true_labels, predicted_labels):
+    """Calculate Adjusted Rand Index."""
+
+    return float(
+        adjusted_rand_score(
+            true_labels, predicted_labels
+        )
     )
