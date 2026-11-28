@@ -21,6 +21,52 @@ COLOR_ACCENT = "#D97706"
 COLOR_LIGHT = "#93C5FD"
 COLOR_HIGHLIGHT = "#1E40AF"
 
+# Official arXiv category names (https://arxiv.org/category_taxonomy)
+CATEGORY_NAMES: dict[str, str] = {
+    "cs.LG": "Machine Learning",
+    "cs.AI": "Artificial Intelligence",
+    "stat.ML": "Machine Learning",
+    "cs.CV": "Computer Vision and Pattern Recognition",
+    "cs.CL": "Computation and Language",
+    "cs.CR": "Cryptography and Security",
+    "math.OC": "Optimization and Control",
+    "cs.RO": "Robotics",
+    "eess.IV": "Image and Video Processing",
+    "eess.SP": "Signal Processing",
+    "cs.IR": "Information Retrieval",
+    "cs.NE": "Neural and Evolutionary Computing",
+    "eess.AS": "Audio and Speech Processing",
+    "cs.SD": "Sound",
+    "eess.SY": "Systems and Control",
+    "cs.SY": "Systems and Control",
+    "cs.DC": "Distributed, Parallel, and Cluster Computing",
+    "cs.CY": "Computers and Society",
+    "cs.IT": "Information Theory",
+    "math.IT": "Information Theory",
+    "stat.ME": "Methodology",
+    "cs.HC": "Human-Computer Interaction",
+    "cs.SI": "Social and Information Networks",
+    "math.ST": "Statistics Theory",
+    "stat.TH": "Statistics Theory",
+    "quant-ph": "Quantum Physics",
+    "cs.SE": "Software Engineering",
+    "cs.GT": "Computer Science and Game Theory",
+    "cs.CE": "Computational Engineering, Finance, and Science",
+    "cs.DB": "Databases",
+    "cs.DS": "Data Structures and Algorithms",
+    "cs.LO": "Logic in Computer Science",
+    "cs.MA": "Multiagent Systems",
+    "q-bio.NC": "Neurons and Cognition",
+    "q-bio.QM": "Quantitative Methods",
+    "physics.data-an": "Data Analysis, Statistics and Probability",
+}
+
+
+def format_category_label(code: str) -> str:
+    """Map an arXiv category code to 'code: Full Name', falling back to code itself."""
+    name = CATEGORY_NAMES.get(code)
+    return f"{code}: {name}" if name else code
+
 
 def find_project_root() -> Path:
     """Locate repository root whether called from root or from notebooks/."""
@@ -61,6 +107,40 @@ def load_eda_dataframe(data_path: str | Path) -> pd.DataFrame:
     df["n_categories"] = df["categories"].fillna("").str.split().str.len()
     df["has_math"] = clean.str.contains(r"\[MATH\]", regex=True)
     return df
+
+
+def load_split_summary(
+    split_ids_path: str | Path = Path("data/splits/split_ids.csv"),
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Load data/splits/split_ids.csv and return overall and per-year split counts."""
+    path = Path(split_ids_path)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Split file not found: {path}. Run `python -m src.data split` first."
+        )
+
+    splits = pd.read_csv(path, dtype={"id": str, "split": str})
+    order = ["train", "val", "test"]
+    counts = splits["split"].value_counts().reindex(order, fill_value=0)
+    total = int(counts.sum())
+
+    overall = pd.DataFrame(
+        {
+            "split": [*order, "Total"],
+            "papers": [int(counts[s]) for s in order] + [total],
+            "share_pct": [round(counts[s] / total * 100.0, 2) for s in order] + [100.0],
+        }
+    )
+
+    per_year = (
+        splits.pivot_table(
+            index="year", columns="split", values="id", aggfunc="count", fill_value=0
+        )
+        .reindex(columns=order, fill_value=0)
+        .sort_index()
+    )
+    per_year["total"] = per_year.sum(axis=1)
+    return overall, per_year
 
 
 def select_raw_examples(df: pd.DataFrame, n: int = 5, seed: int = SEED) -> pd.DataFrame:
@@ -118,8 +198,9 @@ def category_counts(df: pd.DataFrame, top_n: int = 15) -> pd.DataFrame:
     )
     top = counts.most_common(top_n)
     out = pd.DataFrame(top, columns=["category", "count"])
+    out["label"] = out["category"].map(format_category_label)
     out["share_pct"] = out["count"] / len(df) * 100.0
-    return out
+    return out[["category", "label", "count", "share_pct"]]
 
 
 def data_quality_summary(df: pd.DataFrame) -> pd.DataFrame:
@@ -299,8 +380,8 @@ def plot_top_categories(
         for c in plot_df["category"]
     ]
 
-    fig, ax = plt.subplots(figsize=(9.0, 5.6))
-    bars = ax.barh(plot_df["category"], plot_df["count"], color=colors, edgecolor="white", linewidth=0.5)
+    fig, ax = plt.subplots(figsize=(11.8, 6.2))
+    bars = ax.barh(plot_df["label"], plot_df["count"], color=colors, edgecolor="white", linewidth=0.5)
 
     max_val = plot_df["count"].max()
     for bar, count, pct in zip(bars, plot_df["count"], plot_df["share_pct"]):
@@ -317,7 +398,8 @@ def plot_top_categories(
     ax.set_xlim(0, max_val * 1.28)
     ax.set_title(f"Top {top_n} arXiv Categories (All Assigned Tags)", fontsize=12, fontweight="bold", pad=10)
     ax.set_xlabel("Number of papers")
-    ax.set_ylabel("arXiv category")
+    ax.set_ylabel("")
+    ax.tick_params(axis="y", labelsize=9)
     ax.xaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -331,19 +413,28 @@ def plot_top_categories(
 
 def plot_primary_and_crosslisting(
     df: pd.DataFrame, top_n: int = 10, out_path: Path | None = None
-) -> tuple[plt.Figure, pd.Series]:
-    """Two-panel view of primary categories and cross-listing multiplicity."""
-    primary = df["primary_category"].value_counts().head(top_n)
-    primary_rev = primary.iloc[::-1]
+) -> tuple[plt.Figure, pd.DataFrame]:
+    """Two-panel view of primary categories (with full names) and cross-listing multiplicity."""
+    primary_counts = df["primary_category"].value_counts().head(top_n)
+    primary_df = pd.DataFrame(
+        {
+            "category": primary_counts.index,
+            "label": [format_category_label(c) for c in primary_counts.index],
+            "count": primary_counts.values,
+            "share_pct": (primary_counts.values / len(df) * 100.0).round(2),
+        }
+    )
+    plot_df = primary_df.iloc[::-1].reset_index(drop=True)
     n_cats = df["n_categories"].value_counts().sort_index()
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 4.6), gridspec_kw={"width_ratios": [1.3, 1.0]})
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(14.2, 5.2), gridspec_kw={"width_ratios": [1.55, 1.0]}
+    )
 
-    colors = [COLOR_HIGHLIGHT if c == "cs.LG" else COLOR_MAIN for c in primary_rev.index]
-    bars1 = ax1.barh(primary_rev.index, primary_rev.values, color=colors)
-    max1 = primary_rev.max()
-    for bar, val in zip(bars1, primary_rev.values):
-        pct = val / len(df) * 100.0
+    colors = [COLOR_HIGHLIGHT if c == "cs.LG" else COLOR_MAIN for c in plot_df["category"]]
+    bars1 = ax1.barh(plot_df["label"], plot_df["count"], color=colors)
+    max1 = plot_df["count"].max()
+    for bar, val, pct in zip(bars1, plot_df["count"], plot_df["share_pct"]):
         ax1.text(
             val + max1 * 0.015,
             bar.get_y() + bar.get_height() / 2,
@@ -354,7 +445,9 @@ def plot_primary_and_crosslisting(
     ax1.set_xlim(0, max1 * 1.38)
     ax1.set_title(f"Top {top_n} Primary Categories", fontsize=11, fontweight="bold")
     ax1.set_xlabel("Number of papers")
+    ax1.tick_params(axis="y", labelsize=8.8)
     ax1.xaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
+    ax1.xaxis.set_major_locator(mticker.MaxNLocator(5))
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
     ax1.grid(axis="x", linestyle="--", alpha=0.35)
@@ -380,7 +473,7 @@ def plot_primary_and_crosslisting(
 
     fig.tight_layout()
     _save_fig(fig, out_path)
-    return fig, primary
+    return fig, primary_df
 
 
 def plot_date_field_comparison(
