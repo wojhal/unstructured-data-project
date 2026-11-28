@@ -230,7 +230,12 @@ def rising_falling(
                 "direction": direction,
             }
         )
-
+    # prevent empty rows before DataFrame building
+    if not rows:
+        raise ValueError(
+            f"No topic has at least min_topic_docs={min_topic_docs} documents "
+            f"(largest topic has {int(total_counts.max())}). Lower min_topic_docs."
+        )
     return (
         pd.DataFrame(rows)
         .sort_values("share_change_pp", ascending=False)
