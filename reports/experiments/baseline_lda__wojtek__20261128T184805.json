@@ -1,18 +1,18 @@
 {
-  "run_uid": "wojtek-20261128T154330Z-8a5e",
-  "run_name": "baseline_lda_run_1",
+  "run_uid": "wojtek-20261128T184805Z-2583",
+  "run_name": "baseline_lda_run_2",
   "method": "baseline_lda",
   "approach": "baseline",
   "user": "wojtek",
-  "started_at": "2026-11-28T15:43:30.683162+00:00",
-  "git_hash": "20bbb23",
+  "started_at": "2026-11-28T18:48:05.653801+00:00",
+  "git_hash": "71140fc",
   "seed": 42,
   "split": "split_v1",
   "status": "FINISHED",
   "params": {
     "k": 20,
     "fit_fn": "fit_lda",
-    "scorer": "fallback_evaluate (TEMPORARY, evaluate_run not found)",
+    "scorer": "evaluate_run",
     "seed": 42,
     "split": "split_v1"
   },
@@ -23,16 +23,18 @@
     "n_topics": 20.0,
     "noise_share": 0.0,
     "nmi_category": 0.17321274499058942,
-    "runtime_s": 400.4
+    "val_gensim_npmi": 0.04553694724644901,
+    "ari_category": 0.022120832957998084,
+    "runtime_s": 435.8
   },
   "tags": {
     "method": "baseline_lda",
     "approach": "baseline",
     "split": "split_v1",
     "user": "wojtek",
-    "git_hash": "20bbb23",
-    "run_uid": "wojtek-20261128T154330Z-8a5e",
-    "custom_run_id": "baseline_lda_run_1"
+    "git_hash": "71140fc",
+    "run_uid": "wojtek-20261128T184805Z-2583",
+    "custom_run_id": "baseline_lda_run_2"
   },
   "artifacts": [
     "topics_baseline_lda.csv",

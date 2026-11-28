@@ -1,5 +1,8 @@
 import numpy as np
 
+import re
+import warnings
+
 from sklearn.metrics import (
     normalized_mutual_info_score,
     adjusted_rand_score,

@@ -31,9 +31,9 @@ from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import normalized_mutual_info_score
 
 from src.data import load_with_splits
+from src.evaluation import evaluate_run
 
 try:  # mlflow is only needed when a run is actually logged
     from src.tracking import project_root, start_run
@@ -51,52 +51,12 @@ VALID_SPLITS = ("train", "val", "test")
 
 # -- Scoring -------------------------------------------------------------------
 
-def topic_diversity(topics_words: dict) -> float:
-    """Share of unique words among all topic words (1.0 = no word repeated)."""
-    all_words = [w for words in topics_words.values() for w in words]
-    return len(set(all_words)) / len(all_words) if all_words else float("nan")
+def _score_split(scorer, df_split, topics_words, labels, predictor, split) -> dict:
+    """Score one split with `scorer` (src.evaluation.evaluate_run by default).
 
-
-def fallback_evaluate(texts, topics_words, labels, X=None, categories=None) -> dict:
-    """TEMPORARY scorer, used only while src.evaluation.evaluate_run does not exist.
-
-    Delete this function (and the import fallback in `_resolve_evaluator`) once
-    Michal S's evaluate_run is on develop.
-    Returns unprefixed keys: npmi, diversity, silhouette, noise_share, nmi_category.
+    Features X come from predictor.features when it exists. The scorer returns
+    '<split>_npmi'-style keys, which are stripped back to npmi, diversity, ...
     """
-    from src.evaluation import compute_npmi_coherence, silhouette_sampled
-
-    labels = np.asarray(labels)
-    npmi, _ = compute_npmi_coherence(list(texts), topics_words)
-    silhouette = float("nan")
-    if X is not None:
-        silhouette = float(silhouette_sampled(X, labels, seed=SEED))
-    nmi = float("nan")
-    if categories is not None:
-        nmi = float(normalized_mutual_info_score(np.asarray(categories), labels))
-    return {
-        "npmi": float(npmi),
-        "diversity": topic_diversity(topics_words),
-        "silhouette": silhouette,
-        "noise_share": float(np.mean(labels == NOISE_LABEL)),
-        "nmi_category": nmi,
-    }
-
-
-def _resolve_evaluator(evaluate_fn: Callable | None) -> tuple[Callable, str]:
-    """Return (scorer, name). Order: explicit evaluate_fn, evaluate_run, fallback."""
-    if evaluate_fn is not None:
-        return evaluate_fn, "evaluate_fn (passed in)"
-    try:
-        from src.evaluation import evaluate_run  # written by Michal S (T4 v2)
-
-        return evaluate_run, "src.evaluation.evaluate_run"
-    except ImportError:
-        return fallback_evaluate, "fallback_evaluate (TEMPORARY, evaluate_run not found)"
-
-
-def _score_split(scorer, df_split, topics_words, labels, predictor) -> dict:
-    """Score one split. Features X come from predictor.features when it exists."""
     texts = df_split["clean_abstract"].tolist()
     X = None
     features_fn = getattr(predictor, "features", None)
@@ -107,7 +67,9 @@ def _score_split(scorer, df_split, topics_words, labels, predictor) -> dict:
         if "primary_category" in df_split.columns
         else None
     )
-    return scorer(texts, topics_words, labels, X=X, categories=categories)
+    result = scorer(texts, topics_words, labels, split=split, X=X, categories=categories)
+    prefix = f"{split}_"
+    return {k[len(prefix):] if k.startswith(prefix) else k: v for k, v in result.items()}
 
 
 # -- Export --------------------------------------------------------------------
@@ -158,8 +120,9 @@ def run_experiment(
         fit_fn: fit_fn(train_texts, k) -> (topics_words, train_labels, predictor).
         k: number of topics (passed to fit_fn; HDBSCAN-style methods may ignore it).
         params: extra parameters to record (vectorizer / encoder settings, ...).
-        evaluate_fn: scorer, see module docstring; defaults to evaluate_run or
-            the temporary fallback.
+        evaluate_fn: scorer with the signature of src.evaluation.evaluate_run
+            (texts, topics_words, labels, split, X=None, categories=None);
+            defaults to evaluate_run.
         export: write reports/topics_<method>.csv and topic_keywords_<method>.json.
         data_path, split_path: override the defaults of load_with_splits.
         report_test: also score the test split. Keep False while tuning and set
@@ -203,9 +166,8 @@ def run_experiment(
         )
 
     # 4. Score
-    scorer, scorer_name = _resolve_evaluator(evaluate_fn)
-    print(f"[experiment] Scorer: {scorer_name}")
-    val = _score_split(scorer, parts["val"], topics_words, labels_by_split["val"][1], predictor)
+    scorer = evaluate_fn if evaluate_fn is not None else evaluate_run
+    val = _score_split(scorer, parts["val"], topics_words, labels_by_split["val"][1], predictor, "val")
 
     # 5. Metrics (names fixed by the team convention)
     n_topics = len([t for t in topics_words if int(t) != NOISE_LABEL])
@@ -217,16 +179,22 @@ def run_experiment(
         "noise_share": val.get("noise_share"),
         "nmi_category": val.get("nmi_category"),
     }
+    # Optional extras from evaluate_run (cross-check and second external metric)
+    for extra in ("gensim_npmi", "ari_category"):
+        if val.get(extra) is not None:
+            metrics[f"val_{extra}" if extra == "gensim_npmi" else extra] = val[extra]
     if report_test:
-        test = _score_split(scorer, parts["test"], topics_words, labels_by_split["test"][1], predictor)
+        test = _score_split(scorer, parts["test"], topics_words, labels_by_split["test"][1], predictor, "test")
         metrics["test_npmi"] = test.get("npmi")
         metrics["test_diversity"] = test.get("diversity")
+        if test.get("gensim_npmi") is not None:
+            metrics["test_gensim_npmi"] = test["gensim_npmi"]
 
     # 6. Export, then log exactly one run
     reports_path = Path(reports_dir) if reports_dir is not None else project_root() / "reports"
     export_paths = _export_topics(df, labels_by_split, topics_words, method, reports_path) if export else []
 
-    run_params = {"k": k, "fit_fn": getattr(fit_fn, "__name__", str(fit_fn)), "scorer": scorer_name}
+    run_params = {"k": k, "fit_fn": getattr(fit_fn, "__name__", str(fit_fn)), "scorer": getattr(scorer, "__name__", str(scorer))}
     run_params.update(params or {})
     metrics["runtime_s"] = round(time.perf_counter() - t0, 1)
 
