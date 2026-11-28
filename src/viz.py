@@ -105,7 +105,7 @@ def _is_partial_period(max_date: pd.Timestamp, freq: str = "Q") -> bool:
         period_end = max_date.to_period("M").end_time.normalize()
         return (period_end - max_date.normalize()).days >= 5
     if norm_freq in ("Y", "A"):
-        return max_date.month < 12 or max_date.day < 15
+        return (max_date.month, max_date.day) < (12, 31)
     return False
 
 
@@ -248,7 +248,7 @@ def topic_trends(
     late_period: tuple[int, int] = (2023, 2025),
     exclude_noise: bool = True,
     noise_label: Any = -1,
-    min_topic_docs: int = 1,
+    min_topic_docs: int = 50,
     drop_partial_quarter: bool = True,
     drop_partial_year: bool = True,
 ) -> dict[str, Any]:
@@ -470,17 +470,21 @@ def plot_yearly_share_trends(
     meta: dict[str, Any] = trends["meta"]
 
     years = yearly_share.index.to_numpy()
-    partial_yr = meta.get("partial_year")
+    max_dt = pd.Timestamp(meta["date_max"])
+    is_partial_end = (max_dt.month, max_dt.day) < (12, 31)
+    end_day_mon = f"{max_dt.day} {max_dt.strftime('%b')}"
     dropped_yr = meta.get("dropped_partial_year")
     year_labels = [
-        f"{y}*" if (partial_yr is not None and dropped_yr is None and int(y) == partial_yr) else str(y)
+        f"{y}\n(to {end_day_mon})"
+        if (is_partial_end and dropped_yr is None and int(y) == max_dt.year)
+        else str(y)
         for y in years
     ]
 
     e0, e1 = meta["early_period"]
     l0, l1 = meta["late_period"]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 5.9), sharey=True)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 6.0), sharey=True)
 
     for i, (_, row) in enumerate(rising.iterrows()):
         tid = row["topic_id"]
@@ -504,7 +508,7 @@ def plot_yearly_share_trends(
         ax1.legend(
             frameon=False,
             loc="upper left",
-            bbox_to_anchor=(0.0, -0.17),
+            bbox_to_anchor=(0.0, -0.20),
             borderaxespad=0.0,
             fontsize=8.5,
         )
@@ -530,24 +534,26 @@ def plot_yearly_share_trends(
         ax2.legend(
             frameon=False,
             loc="upper left",
-            bbox_to_anchor=(0.0, -0.17),
+            bbox_to_anchor=(0.0, -0.20),
             borderaxespad=0.0,
             fontsize=8.5,
         )
 
-    subtitle = ""
-    if dropped_yr is not None:
-        subtitle = f" (complete years only; partial {dropped_yr} through {meta['date_max']} excluded)"
-    elif partial_yr is not None:
-        subtitle = f" (*{partial_yr} is partial through {meta['date_max']})"
-
     fig.suptitle(
-        f"Yearly Topic Share Dynamics{subtitle}",
-        fontsize=12,
+        "Yearly Topic Share Dynamics (Normalized per Year)",
+        fontsize=12.5,
         fontweight="bold",
         y=0.99,
     )
-    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
+    fig.tight_layout(rect=(0.0, 0.04, 1.0, 0.96))
+
+    if is_partial_end:
+        if dropped_yr is not None:
+            note = f"Note: partial year {max_dt.year} (to {end_day_mon} {max_dt.year}) excluded."
+        else:
+            note = f"Note: {max_dt.year} is partial (to {end_day_mon} {max_dt.year})."
+        fig.text(0.01, 0.005, note, fontsize=8.5, color="#64748B")
+
     _save_fig(fig, out_path)
     return fig
 
@@ -649,6 +655,17 @@ def load_topic_keywords(path: str | Path | None) -> dict[Any, str] | None:
     raise ValueError(f"Unsupported keywords format '{p.suffix}'. Expected .json or .csv.")
 
 
+def _warn_if_train_only(df: pd.DataFrame) -> None:
+    if "split" not in df.columns:
+        return
+    splits_present = set(df["split"].dropna().astype(str).str.strip().str.lower().unique())
+    if splits_present == {"train"}:
+        print(
+            "[viz] WARNING: Topics file contains only the 'train' split (val/test missing). "
+            "Trends will cover only ~80% of the corpus."
+        )
+
+
 def load_corpus_with_topics(
     topics_path: str | Path,
     corpus_path: str | Path | None = None,
@@ -659,6 +676,7 @@ def load_corpus_with_topics(
     _resolve_topic_column(topics_df, topic_col)
 
     if "date" in topics_df.columns:
+        _warn_if_train_only(topics_df)
         return topics_df
 
     if corpus_path is None:
@@ -677,6 +695,27 @@ def load_corpus_with_topics(
     merged = left.merge(right, on="id", how="inner")
     if merged.empty:
         raise ValueError("Zero matching paper IDs between topic assignments and corpus.")
+
+    n_topics = len(left)
+    n_matched = len(merged)
+    n_corpus = len(right)
+    match_pct = (n_matched / n_topics * 100.0) if n_topics else 0.0
+    corpus_pct = (n_matched / n_corpus * 100.0) if n_corpus else 0.0
+    print(
+        f"[viz] Matched {n_matched:,} / {n_topics:,} topic rows ({match_pct:.1f}%) "
+        f"against corpus ({n_corpus:,} papers, {corpus_pct:.1f}% corpus coverage)."
+    )
+    if match_pct < 95.0:
+        print(
+            f"[viz] WARNING: Only {match_pct:.1f}% of topic rows ({n_matched:,}/{n_topics:,}) "
+            "matched the corpus (< 95%). Verify string IDs with dtype={'id': str}."
+        )
+    elif corpus_pct < 95.0:
+        print(
+            f"[viz] WARNING: Matched topic rows cover only {corpus_pct:.1f}% of the corpus "
+            f"({n_matched:,}/{n_corpus:,}, < 95%)."
+        )
+    _warn_if_train_only(merged)
     return merged
 
 

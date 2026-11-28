@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import inspect
+import io
 import json
 import tempfile
 import unittest
@@ -71,8 +74,17 @@ class TestTopicTrends(unittest.TestCase):
         self.df = _synthetic_corpus()
         self.labels = {0: "Classical Optimization", 1: "Foundation Models", 2: "Agentic Systems"}
 
-    def test_yearly_shares_and_noise_exclusion(self) -> None:
+    def test_default_min_topic_docs_matches_cli(self) -> None:
+        default_val = inspect.signature(topic_trends).parameters["min_topic_docs"].default
+        self.assertEqual(default_val, 50)
+        # Topic 2 has only 32 docs in the synthetic corpus, so default min_topic_docs=50 filters it out
         res = topic_trends(self.df, topic_col="topic", freq="Q", topic_labels=self.labels)
+        self.assertNotIn(2, res["growth_table"]["topic_id"].tolist())
+        self.assertIn(0, res["growth_table"]["topic_id"].tolist())
+        self.assertIn(1, res["growth_table"]["topic_id"].tolist())
+
+    def test_yearly_shares_and_noise_exclusion(self) -> None:
+        res = topic_trends(self.df, topic_col="topic", freq="Q", topic_labels=self.labels, min_topic_docs=1)
 
         self.assertNotIn(-1, res["yearly_share"].columns)
         for val in res["yearly_share"].sum(axis=1):
@@ -82,7 +94,14 @@ class TestTopicTrends(unittest.TestCase):
         self.assertEqual(res["meta"]["n_topics"], 3)
 
     def test_partial_trailing_quarter_and_year_dropped(self) -> None:
-        res = topic_trends(self.df, topic_col="topic", freq="Q", drop_partial_quarter=True, drop_partial_year=True)
+        res = topic_trends(
+            self.df,
+            topic_col="topic",
+            freq="Q",
+            min_topic_docs=1,
+            drop_partial_quarter=True,
+            drop_partial_year=True,
+        )
         self.assertEqual(res["meta"]["dropped_partial_quarter"], "2026Q4")
         self.assertEqual(res["meta"]["dropped_partial_year"], 2026)
         self.assertNotIn("2026Q4", res["quarterly_counts"].index)
@@ -128,7 +147,6 @@ class TestTopicTrends(unittest.TestCase):
         self.assertEqual(res["meta"]["dropped_partial_year"], 2026)
         self.assertNotIn(2026, res["yearly_share"].index)
         self.assertEqual(len(rf), 8)
-        # Sorted descending by share_change_pp
         self.assertTrue(rf["share_change_pp"].is_monotonic_decreasing)
         for val in res["yearly_share"].sum(axis=1):
             self.assertAlmostEqual(float(val), 100.0, places=5)
@@ -149,7 +167,14 @@ class TestTopicTrends(unittest.TestCase):
             topic_trends(bad, topic_col="topic")
 
     def test_plots_and_exports_create_files(self) -> None:
-        res = topic_trends(self.df, topic_col="topic", freq="Q", topic_labels=self.labels)
+        res = topic_trends(
+            self.df,
+            topic_col="topic",
+            freq="Q",
+            topic_labels=self.labels,
+            min_topic_docs=1,
+            drop_partial_year=False,
+        )
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             q_png = tmp_dir / "q.png"
@@ -159,6 +184,8 @@ class TestTopicTrends(unittest.TestCase):
 
             fig1 = plot_quarterly_counts(res, top_k=3, out_path=q_png)
             fig2 = plot_yearly_share_trends(res, top_n=2, out_path=y_png)
+            tick_labels = [t.get_text() for t in fig2.axes[0].get_xticklabels()]
+            self.assertTrue(any("2026" in lbl and "10 Oct" in lbl for lbl in tick_labels))
             plt.close(fig1)
             plt.close(fig2)
             export_trend_table(res, csv_path=csv_path, tex_path=tex_path, top_n=2)
@@ -179,11 +206,44 @@ class TestTopicTrends(unittest.TestCase):
 
             merged = load_corpus_with_topics(topics_p, corpus_path=corpus_p)
             kw = load_topic_keywords(kw_p)
-            res = topic_trends(merged, topic_labels=kw)
+            res = topic_trends(merged, topic_labels=kw, min_topic_docs=1)
 
             self.assertEqual(res["labels"][0], "T0: sgd, convex, bounds")
             self.assertEqual(res["labels"][1], "LLMs")
             self.assertEqual(res["meta"]["n_active_docs"], len(self.df) - 16)
+
+    def test_load_corpus_with_topics_coverage_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            corpus_p = tmp_dir / "corpus.parquet"
+            self.df[["id", "date"]].to_parquet(corpus_p, index=False)
+
+            # Case 1: fewer than 95% of topic rows match corpus IDs
+            low_match = self.df[["id", "topic"]].rename(columns={"topic": "topic_id"}).copy()
+            low_match.loc[:40, "id"] = "missing-id-" + low_match.loc[:40, "id"]
+            low_p = tmp_dir / "low_match.csv"
+            low_match.to_csv(low_p, index=False)
+
+            buf_low = io.StringIO()
+            with contextlib.redirect_stdout(buf_low):
+                load_corpus_with_topics(low_p, corpus_path=corpus_p)
+            out_low = buf_low.getvalue()
+            self.assertIn("Matched", out_low)
+            self.assertIn("WARNING", out_low)
+            self.assertIn("< 95%", out_low)
+
+            # Case 2: train-only topics file (when split column exists)
+            train_only = self.df[["id", "topic"]].rename(columns={"topic": "topic_id"}).copy()
+            train_only["split"] = "train"
+            train_p = tmp_dir / "train_only.csv"
+            train_only.to_csv(train_p, index=False)
+
+            buf_train = io.StringIO()
+            with contextlib.redirect_stdout(buf_train):
+                load_corpus_with_topics(train_p, corpus_path=corpus_p)
+            out_train = buf_train.getvalue()
+            self.assertIn("WARNING", out_train)
+            self.assertIn("train", out_train)
 
 
 if __name__ == "__main__":
