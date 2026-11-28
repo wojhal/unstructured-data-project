@@ -110,26 +110,30 @@ def silhouette_sampled(X, labels, sample_size=10000, seed=42):
 
 def compute_gensim_npmi(texts, topics_words):
     """Calculate topic coherence using Gensim c_npmi."""
-
+    # analyze the text taking punctuation into account
     tokenized_texts = [
-        text.lower().split() for text in texts
+        re.findall(r"(?u)\b\w\w+\b", text.lower()) for text in texts
     ]
 
     dictionary = Dictionary(tokenized_texts)
 
     topic_ids = list(topics_words.keys())
     topics = list(topics_words.values())
+    # try/except in case of the bare token not in validation texts
+    try:
+        coherence_model = CoherenceModel(
+            topics=topics,
+            texts=tokenized_texts,
+            dictionary=dictionary,
+            coherence="c_npmi",
+            processes=1
+        )
 
-    coherence_model = CoherenceModel(
-        topics=topics,
-        texts=tokenized_texts,
-        dictionary=dictionary,
-        coherence="c_npmi",
-        processes=1
-    )
-
-    scores = coherence_model.get_coherence_per_topic()
-
+        scores = coherence_model.get_coherence_per_topic()
+    except (ValueError, KeyError) as exc:
+        warnings.warn(f"Gensim c_npmi skipped: {exc}")
+        return float("nan"), {topic_id: float("nan") for topic_id in topic_ids}
+        
     topic_scores = {
         topic_id: float(score)
         for topic_id, score in zip(topic_ids, scores)
