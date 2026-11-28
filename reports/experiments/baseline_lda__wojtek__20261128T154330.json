@@ -1,0 +1,41 @@
+{
+  "run_uid": "wojtek-20261128T154330Z-8a5e",
+  "run_name": "baseline_lda_run_1",
+  "method": "baseline_lda",
+  "approach": "baseline",
+  "user": "wojtek",
+  "started_at": "2026-11-28T15:43:30.683162+00:00",
+  "git_hash": "20bbb23",
+  "seed": 42,
+  "split": "split_v1",
+  "status": "FINISHED",
+  "params": {
+    "k": 20,
+    "fit_fn": "fit_lda",
+    "scorer": "fallback_evaluate (TEMPORARY, evaluate_run not found)",
+    "seed": 42,
+    "split": "split_v1"
+  },
+  "metrics": {
+    "val_npmi": 0.0941518306002354,
+    "val_diversity": 0.615,
+    "val_silhouette": null,
+    "n_topics": 20.0,
+    "noise_share": 0.0,
+    "nmi_category": 0.17321274499058942,
+    "runtime_s": 400.4
+  },
+  "tags": {
+    "method": "baseline_lda",
+    "approach": "baseline",
+    "split": "split_v1",
+    "user": "wojtek",
+    "git_hash": "20bbb23",
+    "run_uid": "wojtek-20261128T154330Z-8a5e",
+    "custom_run_id": "baseline_lda_run_1"
+  },
+  "artifacts": [
+    "topics_baseline_lda.csv",
+    "topic_keywords_baseline_lda.json"
+  ]
+}
