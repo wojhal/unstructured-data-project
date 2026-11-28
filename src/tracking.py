@@ -90,6 +90,8 @@ def _git_hash() -> str:
 
 def _num(v):
     """Float for MLflow; None for NaN/inf so the JSON stays valid."""
+    if v is None:
+        return None
     v = float(v)
     return v if math.isfinite(v) else None
 
