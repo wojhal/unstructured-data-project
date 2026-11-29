@@ -1,4 +1,4 @@
-# Topic Export Contract
+# Topic Export Directives
 
 Shared output format for every final topic model so downstream evaluation (`T11`) and trend analysis (`T12`) can read all methods without per-model adapters.
 
@@ -50,7 +50,7 @@ JSON object mapping stringified integer topic IDs to their top 10 keywords, with
 }
 ```
 
-## Minimal export snippet
+## Example export snippet
 
 ```python
 import json
@@ -78,15 +78,15 @@ When reading back in pandas:
 topics_df = pd.read_csv("reports/topics_baseline_lda.csv", dtype={"id": str})
 ```
 
-## Owners and schedule
+## Owners
 
-| Export / consumer | Task | Owner | Target date |
+| Export / consumer | Task | Owner | Remarks
 | --- | --- | --- | --- |
-| `baseline_lda`, `baseline_kmeans` | T8 | Michal R | Sunday 29 Nov |
-| `approach_a` | T9 | Arek | Monday 30 Nov |
-| `approach_b` | T10 | Michal R | Tuesday 1 Dec |
-| Comparison & interpretability (reads all methods) | T11 | Michal S | Tuesday 1 Dec |
-| Trend analysis (reads exported topics + keywords) | T12 | Oliwier | Tuesday 1 Dec |
+| `baseline_lda`, `baseline_kmeans` | T8 | Michal R | |
+| `approach_a` | T9 | Arek | |
+| `approach_b` | T10 | Michal R | postponed |
+| Comparison & interpretability | T11 | Michal S | |
+| Initial trend analysis | T12 | Oliwier | |
 
 ## Producing trend outputs (T12)
 
