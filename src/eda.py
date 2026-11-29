@@ -56,6 +56,8 @@ CATEGORY_NAMES: dict[str, str] = {
     "cs.DS": "Data Structures and Algorithms",
     "cs.LO": "Logic in Computer Science",
     "cs.MA": "Multiagent Systems",
+    "cs.NA": "Numerical Analysis",
+    "cs.NI": "Networking and Internet Architecture",
     "q-bio.NC": "Neurons and Cognition",
     "q-bio.QM": "Quantitative Methods",
     "physics.data-an": "Data Analysis, Statistics and Probability",
@@ -518,3 +520,519 @@ def plot_date_field_comparison(
     fig.tight_layout()
     _save_fig(fig, out_path)
     return fig, {"shifted_count": shifted, "shifted_pct": round(shifted_pct, 2)}
+
+
+# ---------------------------------------------------------------------------
+# Full-arXiv EDA helpers (T6 / notebooks/00_full_arxiv_EDA.ipynb)
+# ---------------------------------------------------------------------------
+
+FULL_ARXIV_ALL_LABELS = {"__ALL__", "_ALL_"}
+PARTIAL_2026_NOTE = (
+    "Note: 2026 is a partial year (data to 15 Oct 2026); do not read 2026 levels as a full-year decline."
+)
+
+FIELD_LABELS: dict[str, str] = {
+    "cs": "Computer Science (cs)",
+    "math": "Mathematics (math)",
+    "cond-mat": "Condensed Matter (cond-mat)",
+    "astro-ph": "Astrophysics (astro-ph)",
+    "physics": "Physics (physics)",
+    "hep-ph": "High Energy Physics - Phenom.",
+    "quant-ph": "Quantum Physics (quant-ph)",
+    "hep-th": "High Energy Physics - Theory",
+    "eess": "Electrical Eng. & Systems (eess)",
+    "stat": "Statistics (stat)",
+    "other": "Other fields",
+}
+
+FIELD_COLORS: list[str] = [
+    "#1D4ED8",  # cs
+    "#0EA5E9",  # math
+    "#10B981",  # cond-mat
+    "#F59E0B",  # astro-ph
+    "#8B5CF6",  # physics
+    "#EC4899",  # hep-ph
+    "#14B8A6",  # quant-ph
+    "#94A3B8",  # other
+]
+
+ML_LINE_COLORS: dict[str, str] = {
+    "cs.LG": "#1D4ED8",
+    "cs.AI": "#D97706",
+    "cs.CV": "#059669",
+    "cs.CL": "#DC2626",
+    "stat.ML": "#7C3AED",
+}
+
+
+def load_full_arxiv_counts(
+    csv_path: str | Path = Path("reports/eda_full_counts.csv"),
+) -> pd.DataFrame:
+    """Load pre-aggregated per-(year, category) counts over the full arXiv snapshot."""
+    path = Path(csv_path)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Full-arXiv counts CSV not found: {path}. "
+            "Run `python -m src.eda_full` or pull reports/eda_full_counts.csv."
+        )
+    df = pd.read_csv(path)
+    required = {"year", "category", "field", "n_tagged", "n_primary", "n_empty_abstract"}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing expected columns in {path}: {sorted(missing)}")
+    df = df.copy()
+    for col in ("year", "n_tagged", "n_primary", "n_empty_abstract"):
+        df[col] = df[col].astype(int)
+    return df
+
+
+def _non_total_rows(df: pd.DataFrame) -> pd.DataFrame:
+    return df[(df["year"] > 0) & (~df["category"].isin(FULL_ARXIV_ALL_LABELS))].copy()
+
+
+def yearly_field_totals(
+    df: pd.DataFrame, top_n_fields: int = 7
+) -> pd.DataFrame:
+    """Sum `n_primary` per (year, field), excluding year 0 and __ALL__, grouping small fields into 'other'."""
+    cats = _non_total_rows(df)
+    if cats.empty:
+        return pd.DataFrame()
+
+    field_rank = (
+        cats.groupby("field")["n_primary"].sum().sort_values(ascending=False)
+    )
+    keep = field_rank.head(top_n_fields).index.tolist()
+    cats["field_group"] = np.where(cats["field"].isin(keep), cats["field"], "other")
+
+    piv = (
+        cats.pivot_table(
+            index="year",
+            columns="field_group",
+            values="n_primary",
+            aggfunc="sum",
+            fill_value=0,
+        )
+        .sort_index()
+    )
+    cols = [c for c in keep if c in piv.columns]
+    if "other" in piv.columns:
+        cols.append("other")
+    return piv[cols]
+
+
+def ml_category_trends(
+    df: pd.DataFrame,
+    categories: tuple[str, ...] = ("cs.LG", "cs.AI", "cs.CV", "cs.CL", "stat.ML"),
+) -> pd.DataFrame:
+    """Yearly `n_tagged` counts for selected ML-related arXiv categories (excluding year 0)."""
+    cats = _non_total_rows(df)
+    sub = cats[cats["category"].isin(categories)]
+    piv = (
+        sub.pivot_table(
+            index="year",
+            columns="category",
+            values="n_tagged",
+            aggfunc="sum",
+            fill_value=0,
+        )
+        .sort_index()
+    )
+    for c in categories:
+        if c not in piv.columns:
+            piv[c] = 0
+    return piv[list(categories)]
+
+
+def top_cs_categories(
+    df: pd.DataFrame, min_year: int = 2018, top_n: int = 15
+) -> pd.DataFrame:
+    """Top N cs.* categories from `min_year` onward ranked by `n_tagged`, with full taxonomy labels."""
+    cats = _non_total_rows(df)
+    sub = cats[(cats["field"] == "cs") & (cats["year"] >= min_year)]
+    agg = (
+        sub.groupby("category", as_index=False)[["n_tagged", "n_primary", "n_empty_abstract"]]
+        .sum()
+        .sort_values("n_tagged", ascending=False)
+        .head(top_n)
+        .reset_index(drop=True)
+    )
+    agg["label"] = agg["category"].map(format_category_label)
+    agg["primary_share_pct"] = (agg["n_primary"] / agg["n_tagged"] * 100.0).round(1)
+    return agg[["category", "label", "n_tagged", "n_primary", "primary_share_pct", "n_empty_abstract"]]
+
+
+def category_timeline(
+    df: pd.DataFrame, category: str = "cs.LG", start_year: int = 2018
+) -> tuple[pd.DataFrame, dict[str, float | int]]:
+    """Per-year volume, empty-abstract share, primary share, and YoY growth for one category."""
+    cats = _non_total_rows(df)
+    sub = (
+        cats[cats["category"] == category]
+        .groupby("year", as_index=False)[["n_tagged", "n_primary", "n_empty_abstract"]]
+        .sum()
+        .sort_values("year")
+        .reset_index(drop=True)
+    )
+    sub["empty_share_pct"] = np.where(
+        sub["n_tagged"] > 0, sub["n_empty_abstract"] / sub["n_tagged"] * 100.0, 0.0
+    )
+    sub["primary_share_pct"] = np.where(
+        sub["n_tagged"] > 0, sub["n_primary"] / sub["n_tagged"] * 100.0, 0.0
+    )
+    sub["yoy_abs"] = sub["n_tagged"].diff()
+    sub["yoy_pct"] = sub["n_tagged"].pct_change() * 100.0
+
+    total_all = int(sub["n_tagged"].sum())
+    from_start = sub[sub["year"] >= start_year]
+    total_start = int(from_start["n_tagged"].sum())
+    empty_all = int(sub["n_empty_abstract"].sum())
+    empty_start = int(from_start["n_empty_abstract"].sum())
+
+    summary: dict[str, float | int] = {
+        "category": category,
+        "start_year": start_year,
+        "total_all_years": total_all,
+        "total_from_start": total_start,
+        "kept_share_pct": round((total_start / total_all * 100.0) if total_all else 0.0, 2),
+        "dropped_pre_start": total_all - total_start,
+        "empty_all": empty_all,
+        "empty_from_start": empty_start,
+        "empty_share_all_pct": round((empty_all / total_all * 100.0) if total_all else 0.0, 4),
+        "empty_share_from_start_pct": round(
+            (empty_start / total_start * 100.0) if total_start else 0.0, 4
+        ),
+    }
+    return sub, summary
+
+
+def full_arxiv_quality_table(
+    df: pd.DataFrame, category: str = "cs.LG", start_year: int = 2018
+) -> pd.DataFrame:
+    """Compare empty-abstract (< 20 chars) rates across full arXiv, all cs.LG, and cs.LG 2018+."""
+    all_rows = df[(df["year"] > 0) & (df["category"].isin(FULL_ARXIV_ALL_LABELS))]
+    all_n = int(all_rows["n_primary"].sum())
+    all_empty = int(all_rows["n_empty_abstract"].sum())
+
+    _, cat_sum = category_timeline(df, category=category, start_year=start_year)
+    rows = [
+        ("Full arXiv (all years)", all_n, all_empty, round(all_empty / all_n * 100.0, 4) if all_n else 0.0),
+        (f"{category} (all years)", int(cat_sum["total_all_years"]), int(cat_sum["empty_all"]), float(cat_sum["empty_share_all_pct"])),
+        (f"{category} ({start_year}+)", int(cat_sum["total_from_start"]), int(cat_sum["empty_from_start"]), float(cat_sum["empty_share_from_start_pct"])),
+    ]
+    return pd.DataFrame(rows, columns=["slice", "papers", "empty_abstracts", "empty_share_pct"])
+
+
+def cslg_within_cs_and_primary(
+    df: pd.DataFrame, min_year: int = 2012
+) -> pd.DataFrame:
+    """Yearly cs.LG share of primary cs papers and cs.LG primary-vs-cross-listed ratio."""
+    cats = _non_total_rows(df)
+    cs_primary = (
+        cats[cats["field"] == "cs"]
+        .groupby("year")["n_primary"]
+        .sum()
+        .rename("cs_primary_total")
+    )
+    lg = (
+        cats[cats["category"] == "cs.LG"]
+        .groupby("year")[["n_tagged", "n_primary"]]
+        .sum()
+        .rename(columns={"n_tagged": "cslg_tagged", "n_primary": "cslg_primary"})
+    )
+    out = lg.join(cs_primary, how="inner").sort_index()
+    out = out[out.index >= min_year].copy()
+    out["cslg_share_of_cs_primary_pct"] = (
+        out["cslg_primary"] / out["cs_primary_total"] * 100.0
+    ).round(2)
+    out["cslg_primary_ratio_pct"] = (
+        out["cslg_primary"] / out["cslg_tagged"] * 100.0
+    ).round(2)
+    return out.reset_index()
+
+
+def cogrowing_categories(
+    df: pd.DataFrame,
+    start_year: int = 2018,
+    end_year: int = 2025,
+    min_start: int = 200,
+    min_end: int = 2000,
+    top_n: int = 12,
+) -> pd.DataFrame:
+    """Rank substantial arXiv categories by `n_tagged` growth multiple from `start_year` to `end_year`."""
+    cats = _non_total_rows(df)
+    c_start = cats[cats["year"] == start_year].groupby("category")["n_tagged"].sum()
+    c_end = cats[cats["year"] == end_year].groupby("category")["n_tagged"].sum()
+
+    tbl = pd.DataFrame({"start_count": c_start, "end_count": c_end}).dropna()
+    tbl = tbl[(tbl["start_count"] >= min_start) & (tbl["end_count"] >= min_end)].copy()
+    tbl["start_count"] = tbl["start_count"].astype(int)
+    tbl["end_count"] = tbl["end_count"].astype(int)
+    tbl["growth_multiple"] = (tbl["end_count"] / tbl["start_count"]).round(2)
+    tbl["abs_gain"] = tbl["end_count"] - tbl["start_count"]
+    tbl = tbl.sort_values("growth_multiple", ascending=False).head(top_n).reset_index()
+    tbl["label"] = tbl["category"].map(format_category_label)
+    return tbl[["category", "label", "start_count", "end_count", "growth_multiple", "abs_gain"]]
+
+
+def plot_full_arxiv_volume_and_ml(
+    field_df: pd.DataFrame,
+    ml_df: pd.DataFrame,
+    ml_start_year: int = 2008,
+    out_path: Path | None = None,
+) -> plt.Figure:
+    """Two-panel figure: all arXiv papers stacked by field + growth of ML categories."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.6, 5.2))
+
+    years = field_df.index.to_numpy()
+    bottom = np.zeros(len(years), dtype=float)
+    for i, col in enumerate(field_df.columns):
+        vals = field_df[col].to_numpy(dtype=float)
+        ax1.bar(
+            years,
+            vals,
+            bottom=bottom,
+            width=0.82,
+            color=FIELD_COLORS[i % len(FIELD_COLORS)],
+            label=FIELD_LABELS.get(col, col),
+        )
+        bottom += vals
+
+    ax1.set_title("All arXiv Papers per Year by Primary Field", fontsize=11.5, fontweight="bold", pad=8)
+    ax1.set_xlabel("First submission year")
+    ax1.set_ylabel("Number of papers (counted once via n_primary)")
+    ax1.yaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
+    _style_axes(ax1)
+    ax1.legend(frameon=False, loc="upper left", fontsize=8.0)
+
+    ml_sub = ml_df[ml_df.index >= ml_start_year]
+    for col in ml_sub.columns:
+        lw = 2.6 if col == "cs.LG" else 1.8
+        ax2.plot(
+            ml_sub.index.to_numpy(),
+            ml_sub[col].to_numpy(),
+            linewidth=lw,
+            marker="o" if col == "cs.LG" else None,
+            markersize=3.5,
+            color=ML_LINE_COLORS.get(col, COLOR_MUTED),
+            label=format_category_label(col),
+        )
+
+    ax2.axvline(2018, color=COLOR_MUTED, linestyle="--", linewidth=1.2, alpha=0.8)
+    ax2.text(2018.15, ml_sub.to_numpy().max() * 0.94, "2018", fontsize=8.5, color=COLOR_MUTED)
+    ax2.set_title(f"Growth of ML-Related Categories ({ml_start_year}-2026)", fontsize=11.5, fontweight="bold", pad=8)
+    ax2.set_xlabel("First submission year")
+    ax2.set_ylabel("Papers tagged (n_tagged)")
+    ax2.xaxis.set_major_locator(mticker.MultipleLocator(2))
+    ax2.yaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
+    _style_axes(ax2)
+    ax2.legend(frameon=False, loc="upper left", fontsize=8.0)
+
+    fig.tight_layout(rect=(0.0, 0.04, 1.0, 1.0))
+    fig.text(0.01, 0.005, PARTIAL_2026_NOTE, fontsize=8.5, color=COLOR_MUTED)
+    _save_fig(fig, out_path)
+    return fig
+
+
+def plot_full_top_cs_categories(
+    top_cs_df: pd.DataFrame,
+    min_year: int = 2018,
+    out_path: Path | None = None,
+) -> plt.Figure:
+    """Horizontal bar chart of top cs.* categories from `min_year` onward, highlighting cs.LG."""
+    plot_df = top_cs_df.iloc[::-1].reset_index(drop=True)
+    colors = [COLOR_HIGHLIGHT if c == "cs.LG" else COLOR_MAIN for c in plot_df["category"]]
+
+    fig, ax = plt.subplots(figsize=(11.8, 6.2))
+    bars = ax.barh(plot_df["label"], plot_df["n_tagged"], color=colors, edgecolor="white", linewidth=0.5)
+
+    max_val = plot_df["n_tagged"].max()
+    for bar, val in zip(bars, plot_df["n_tagged"]):
+        ax.text(
+            val + max_val * 0.012,
+            bar.get_y() + bar.get_height() / 2,
+            f"{val:,}",
+            va="center",
+            ha="left",
+            fontsize=8.5,
+            color="#1E293B",
+        )
+
+    ax.set_xlim(0, max_val * 1.18)
+    ax.set_title(
+        f"Top {len(plot_df)} Computer Science (cs.*) Categories ({min_year}-2026, by n_tagged)",
+        fontsize=12,
+        fontweight="bold",
+        pad=10,
+    )
+    ax.set_xlabel("Number of tagged papers (papers with multiple tags appear in each)")
+    ax.set_ylabel("")
+    ax.tick_params(axis="y", labelsize=9)
+    ax.xaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.grid(axis="x", linestyle="--", alpha=0.35)
+    ax.set_axisbelow(True)
+
+    fig.tight_layout(rect=(0.0, 0.04, 1.0, 1.0))
+    fig.text(0.01, 0.005, PARTIAL_2026_NOTE, fontsize=8.5, color=COLOR_MUTED)
+    _save_fig(fig, out_path)
+    return fig
+
+
+def plot_full_cslg_timeline(
+    lg_df: pd.DataFrame,
+    lg_summary: dict[str, float | int],
+    start_year: int = 2018,
+    out_path: Path | None = None,
+) -> plt.Figure:
+    """Two-panel cs.LG timeline: annual volume with 2018 cutoff + empty-abstract share."""
+    years = lg_df["year"].to_numpy()
+    counts = lg_df["n_tagged"].to_numpy()
+    empty_pct = lg_df["empty_share_pct"].to_numpy()
+    last_year = int(years.max())
+
+    bar_colors = [
+        COLOR_LIGHT if yr == last_year else (COLOR_MAIN if yr >= start_year else "#CBD5E1")
+        for yr in years
+    ]
+
+    fig, (ax1, ax2) = plt.subplots(
+        2, 1, figsize=(10.6, 6.2), sharex=True, gridspec_kw={"height_ratios": [2.4, 1.0]}
+    )
+
+    bars = ax1.bar(years, counts, color=bar_colors, edgecolor="white", linewidth=0.5)
+    if last_year >= start_year:
+        bars[-1].set_hatch("//")
+        bars[-1].set_edgecolor(COLOR_HIGHLIGHT)
+
+    ax1.axvline(start_year - 0.5, color="#DC2626", linestyle="--", linewidth=1.6)
+    ax1.text(
+        start_year - 0.25,
+        counts.max() * 0.92,
+        f"{start_year}+ keeps {lg_summary['kept_share_pct']:.2f}% of all cs.LG\n"
+        f"({lg_summary['total_from_start']:,} / {lg_summary['total_all_years']:,})",
+        fontsize=9.0,
+        color="#991B1B",
+        va="top",
+    )
+    ax1.set_title("cs.LG Volume and Abstract Completeness Across All Years", fontsize=12, fontweight="bold", pad=10)
+    ax1.set_ylabel("Papers tagged cs.LG")
+    ax1.yaxis.set_major_formatter(mticker.StrMethodFormatter("{x:,.0f}"))
+    _style_axes(ax1)
+
+    ax2.plot(years, empty_pct, color=COLOR_ACCENT, marker="o", markersize=4, linewidth=1.6)
+    ax2.axvline(start_year - 0.5, color="#DC2626", linestyle="--", linewidth=1.6)
+    ax2.set_ylabel("Empty abstracts (%)")
+    ax2.set_xlabel("First submission year")
+    ax2.set_ylim(-0.002, max(0.02, float(empty_pct.max()) * 1.6))
+    ax2.yaxis.set_major_formatter(mticker.FormatStrFormatter("%.3f%%"))
+    _style_axes(ax2)
+
+    fig.tight_layout(rect=(0.0, 0.04, 1.0, 1.0))
+    fig.text(0.01, 0.005, PARTIAL_2026_NOTE, fontsize=8.5, color=COLOR_MUTED)
+    _save_fig(fig, out_path)
+    return fig
+
+
+def plot_full_cslg_share_and_primary(
+    share_df: pd.DataFrame,
+    out_path: Path | None = None,
+) -> plt.Figure:
+    """Two-panel diagnostic: cs.LG share of primary cs papers + cs.LG primary vs cross-listed share."""
+    years = share_df["year"].to_numpy()
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.6))
+
+    ax1.plot(years, share_df["cslg_share_of_cs_primary_pct"], color=COLOR_MAIN, marker="o", linewidth=2.2)
+    ax1.axvline(2018, color=COLOR_MUTED, linestyle="--", linewidth=1.2)
+    ax1.set_title("cs.LG Share of All Primary cs Papers", fontsize=11, fontweight="bold")
+    ax1.set_xlabel("First submission year")
+    ax1.set_ylabel("cs.LG primary / all cs primary (%)")
+    ax1.set_ylim(0, max(25.0, float(share_df["cslg_share_of_cs_primary_pct"].max()) * 1.18))
+    _style_axes(ax1)
+
+    ax2.plot(years, share_df["cslg_primary_ratio_pct"], color="#059669", marker="o", linewidth=2.2)
+    ax2.axhline(50.0, color=COLOR_MUTED, linestyle=":", linewidth=1.2, label="50% threshold")
+    ax2.axvline(2018, color=COLOR_MUTED, linestyle="--", linewidth=1.2)
+    ax2.set_title("cs.LG Primary vs. Cross-Listed Share", fontsize=11, fontweight="bold")
+    ax2.set_xlabel("First submission year")
+    ax2.set_ylabel("n_primary / n_tagged (%)")
+    ax2.set_ylim(30, 68)
+    _style_axes(ax2)
+    ax2.legend(frameon=False, loc="lower right", fontsize=8.5)
+
+    fig.tight_layout(rect=(0.0, 0.05, 1.0, 1.0))
+    fig.text(0.01, 0.005, PARTIAL_2026_NOTE, fontsize=8.5, color=COLOR_MUTED)
+    _save_fig(fig, out_path)
+    return fig
+
+
+def plot_full_inflection_and_cogrowth(
+    lg_df: pd.DataFrame,
+    cogrowth_df: pd.DataFrame,
+    start_year: int = 2018,
+    end_year: int = 2025,
+    out_path: Path | None = None,
+) -> plt.Figure:
+    """Two-panel figure: cs.LG YoY % jump around 2018-2019 + fastest co-growing categories (2018->2025)."""
+    yoy = lg_df[(lg_df["year"] >= 2014) & (lg_df["year"] <= end_year)].copy()
+    plot_cg = cogrowth_df.iloc[::-1].reset_index(drop=True)
+
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(13.6, 5.2), gridspec_kw={"width_ratios": [1.0, 1.4]}
+    )
+
+    bar_cols = [
+        COLOR_ACCENT if yr in (2018, 2019) else COLOR_MAIN
+        for yr in yoy["year"]
+    ]
+    bars1 = ax1.bar(yoy["year"].astype(str), yoy["yoy_pct"], color=bar_cols)
+    max1 = float(yoy["yoy_pct"].max())
+    for bar, val in zip(bars1, yoy["yoy_pct"]):
+        ax1.text(
+            bar.get_x() + bar.get_width() / 2,
+            val + max1 * 0.018,
+            f"{val:.0f}%",
+            ha="center",
+            va="bottom",
+            fontsize=8.2,
+        )
+    ax1.set_ylim(0, max1 * 1.16)
+    ax1.set_title(f"cs.LG Annual Growth Rate (2014-{end_year}, Complete Years)", fontsize=11, fontweight="bold")
+    ax1.set_xlabel("Year")
+    ax1.set_ylabel("YoY growth in n_tagged (%)")
+    ax1.tick_params(axis="x", rotation=45)
+    _style_axes(ax1)
+
+    cg_colors = [COLOR_HIGHLIGHT if c == "cs.LG" else "#0EA5E9" for c in plot_cg["category"]]
+    bars2 = ax2.barh(plot_cg["label"], plot_cg["growth_multiple"], color=cg_colors)
+    max2 = float(plot_cg["growth_multiple"].max())
+    for bar, val in zip(bars2, plot_cg["growth_multiple"]):
+        ax2.text(
+            val + max2 * 0.015,
+            bar.get_y() + bar.get_height() / 2,
+            f"{val:.1f}x",
+            va="center",
+            ha="left",
+            fontsize=8.5,
+        )
+    ax2.set_xlim(0, max2 * 1.18)
+    ax2.set_title(f"Fastest Co-Growing Categories ({start_year} to {end_year})", fontsize=11, fontweight="bold")
+    ax2.set_xlabel(f"Growth multiple (n_tagged {end_year} / {start_year})")
+    ax2.tick_params(axis="y", labelsize=8.5)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+    ax2.grid(axis="x", linestyle="--", alpha=0.35)
+    ax2.set_axisbelow(True)
+
+    fig.tight_layout(rect=(0.0, 0.05, 1.0, 1.0))
+    fig.text(
+        0.01,
+        0.005,
+        f"Note: complete years up to {end_year} only; {PARTIAL_2026_NOTE.removeprefix('Note: ')}",
+        fontsize=8.5,
+        color=COLOR_MUTED,
+    )
+    _save_fig(fig, out_path)
+    return fig
+
