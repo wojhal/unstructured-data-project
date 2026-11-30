@@ -54,6 +54,17 @@ def load_runs(directory=None, only_finished: bool = True) -> pd.DataFrame:
         df = df[df["status"] == "FINISHED"].reset_index(drop=True)
     return df
 
+def selectable(d: pd.DataFrame, col: str) -> pd.DataFrame:
+    """Runs that "best" may choose from. A method that has runs with test metrics
+    (approach A's final run, the baselines) is limited to them, so tuning-only sweep
+    rows are never marked best. A method without any test run keeps all its runs."""
+    d = d.dropna(subset=[col])
+    if "metric.test_npmi" not in d.columns:
+        return d
+    has_test = d["metric.test_npmi"].notna()
+    any_test = has_test.groupby([d["approach"], d["method"]]).transform("any")
+    return d[has_test | ~any_test]
+
 
 def best_per_method(df: pd.DataFrame, select_metric: str = SELECT_METRIC,
                     higher_is_better: bool = HIGHER_IS_BETTER,
@@ -62,7 +73,8 @@ def best_per_method(df: pd.DataFrame, select_metric: str = SELECT_METRIC,
     col = f"metric.{select_metric}"
     if df.empty or col not in df.columns:
         return pd.DataFrame()
-    d = df.dropna(subset=[col])
+    d = selectable(df, col)
+    pick = d.groupby(["approach", "method"])[col]
     pick = d.groupby(["approach", "method"])[col]
     idx = pick.idxmax() if higher_is_better else pick.idxmin()
     best = d.loc[idx.values].sort_values(["approach", "method"])
@@ -81,7 +93,7 @@ def all_runs_table(df: pd.DataFrame, select_metric: str = SELECT_METRIC,
     if df.empty or col not in df.columns:
         return pd.DataFrame()
     d = df.copy().reset_index(drop=True)
-    pick = d.dropna(subset=[col]).groupby(["approach", "method"])[col]
+    pick = selectable(d, col).groupby(["approach", "method"])[col]
     idx = pick.idxmax() if higher_is_better else pick.idxmin()
     d["best"] = d.index.isin(idx.values)
     d["best"] = d["best"].map({True: "yes", False: ""})
