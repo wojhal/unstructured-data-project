@@ -1,0 +1,46 @@
+{
+  "run_uid": "Michał-20261129T203204Z-22f0",
+  "run_name": "baseline_kmeans_run_6",
+  "method": "baseline_kmeans",
+  "approach": "baseline",
+  "user": "Michał",
+  "started_at": "2026-11-29T20:32:04.421585+00:00",
+  "git_hash": "e5d0fbd",
+  "seed": 42,
+  "split": "split_v1",
+  "status": "FINISHED",
+  "params": {
+    "k": 50,
+    "fit_fn": "fit_kmeans_tfidf",
+    "scorer": "evaluate_run",
+    "seed": 42,
+    "split": "split_v1"
+  },
+  "metrics": {
+    "val_npmi": 0.18031807968661206,
+    "val_diversity": 0.592,
+    "val_silhouette": 0.01107852235202107,
+    "n_topics": 50.0,
+    "noise_share": 0.0,
+    "nmi_category": 0.17714360018686462,
+    "val_gensim_npmi": 0.10525438891323645,
+    "ari_category": -0.001376300130424231,
+    "test_npmi": 0.18186952388973748,
+    "test_diversity": 0.592,
+    "test_gensim_npmi": 0.1062705590251315,
+    "runtime_s": 905.0
+  },
+  "tags": {
+    "method": "baseline_kmeans",
+    "approach": "baseline",
+    "split": "split_v1",
+    "user": "Michał",
+    "git_hash": "e5d0fbd",
+    "run_uid": "Michał-20261129T203204Z-22f0",
+    "custom_run_id": "baseline_kmeans_run_6"
+  },
+  "artifacts": [
+    "topics_baseline_kmeans.csv",
+    "topic_keywords_baseline_kmeans.json"
+  ]
+}
