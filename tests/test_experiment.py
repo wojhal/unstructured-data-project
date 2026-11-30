@@ -60,9 +60,10 @@ class _FakeRun:
 
     def __init__(self):
         self.artifacts = []
+        self.metrics = {}
     
     def log_metrics(self, metrics):
-        pass
+        self.metrics = dict(metrics)
 
     def log_artifact(self, path):
         self.artifacts.append(Path(path).name)
@@ -114,6 +115,13 @@ class TestRunExperiment(unittest.TestCase):
         self.assertEqual(set(res["metrics"]), METRIC_NAMES | TEST_METRIC_NAMES)
         self.assertEqual(res["metrics"]["val_npmi"], 0.5)  # prefix stripped and re-added
         self.assertEqual(self.logged["approach"], "baseline")
+
+    def test_predictor_extra_metrics_are_logged(self):
+        self.predictor.extra_metrics = {"train_dbcv": 0.5, "train_noise_share": None}
+        with tempfile.TemporaryDirectory() as tmp:
+            self._run(tmp)
+        self.assertEqual(self.fake_run.metrics["train_dbcv"], 0.5)
+        self.assertNotIn("train_noise_share", self.fake_run.metrics)  # None is filtered
 
     def test_export_has_one_row_per_paper(self):
         with tempfile.TemporaryDirectory() as tmp:
