@@ -183,6 +183,9 @@ def run_experiment(
     for extra in ("gensim_npmi", "ari_category"):
         if val.get(extra) is not None:
             metrics[f"val_{extra}" if extra == "gensim_npmi" else extra] = val[extra]
+    predictor_extra = getattr(predictor, "extra_metrics", None)
+    if isinstance(predictor_extra, dict):
+        metrics.update({name: v for name, v in predictor_extra.items() if v is not None})
     if report_test:
         test = _score_split(scorer, parts["test"], topics_words, labels_by_split["test"][1], predictor, "test")
         metrics["test_npmi"] = test.get("npmi")
