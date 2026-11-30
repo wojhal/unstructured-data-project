@@ -18,10 +18,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from src.viz import (
+    export_topic_counts_per_year,
     export_trend_table,
     load_corpus_with_topics,
     load_topic_keywords,
     plot_quarterly_counts,
+    plot_rising_falling_bar,
     plot_yearly_share_trends,
     rising_falling,
     topic_trends,
@@ -184,13 +186,23 @@ class TestTopicTrends(unittest.TestCase):
 
             fig1 = plot_quarterly_counts(res, top_k=3, out_path=q_png)
             fig2 = plot_yearly_share_trends(res, top_n=2, out_path=y_png)
+            b_png = tmp_dir / "bar.png"
+            fig3 = plot_rising_falling_bar(res, top_n=2, out_path=b_png)
             tick_labels = [t.get_text() for t in fig2.axes[0].get_xticklabels()]
             self.assertTrue(any("2026" in lbl and "10 Oct" in lbl for lbl in tick_labels))
             plt.close(fig1)
             plt.close(fig2)
+            plt.close(fig3)
             export_trend_table(res, csv_path=csv_path, tex_path=tex_path, top_n=2)
+            counts_csv = tmp_dir / "counts_per_year.csv"
+            counts_df = export_topic_counts_per_year(
+                self.df, topic_col="topic", topic_labels=self.labels, csv_path=counts_csv
+            )
+            self.assertIn("2026_partial", counts_df.columns)
+            self.assertEqual(int(counts_df["total"].sum()), len(self.df))
+            self.assertEqual(counts_df.iloc[-1]["label"], "Noise (-1)")
 
-            for f in (q_png, y_png, csv_path, tex_path):
+            for f in (q_png, y_png, b_png, csv_path, tex_path, counts_csv):
                 self.assertTrue(f.exists() and f.stat().st_size > 0, f"Missing/empty output: {f}")
 
     def test_load_and_merge_by_id_and_keywords_json(self) -> None:

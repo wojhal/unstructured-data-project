@@ -563,6 +563,131 @@ def plot_yearly_share_trends(
     return fig
 
 
+def plot_rising_falling_bar(
+    trends: dict[str, Any],
+    top_n: int = 8,
+    out_path: Path | None = None,
+) -> plt.Figure:
+    """Diverging horizontal bar chart of the top rising and top falling topics (pp change)."""
+    rising = trends["rising"].head(top_n)
+    falling = trends["falling"].head(top_n).sort_values("share_change_pp", ascending=False)
+    combined = pd.concat([rising, falling], ignore_index=True)
+    plot_df = combined.iloc[::-1].reset_index(drop=True)
+
+    meta = trends["meta"]
+    e0, e1 = meta["early_period"]
+    l0, l1 = meta["late_period"]
+    max_dt = pd.Timestamp(meta["date_max"])
+    is_partial_end = (max_dt.month, max_dt.day) < (12, 31)
+
+    colors = ["#2563EB" if v >= 0 else "#DC2626" for v in plot_df["share_change_pp"]]
+    labels = [_truncate(lbl, 40) for lbl in plot_df["label"]]
+    vals = plot_df["share_change_pp"].to_numpy()
+
+    fig, ax = plt.subplots(figsize=(10.8, max(5.2, len(plot_df) * 0.36 + 1.4)))
+    bars = ax.barh(labels, vals, color=colors, edgecolor="white", linewidth=0.5)
+    ax.axvline(0.0, color="#334155", linewidth=1.0)
+
+    span = max(abs(vals.min()), abs(vals.max()), 1.0)
+    for bar, v in zip(bars, vals):
+        offset = span * 0.025
+        ha = "left" if v >= 0 else "right"
+        x_pos = v + offset if v >= 0 else v - offset
+        ax.text(
+            x_pos,
+            bar.get_y() + bar.get_height() / 2,
+            f"{v:+.2f} pp",
+            va="center",
+            ha=ha,
+            fontsize=8.3,
+            color="#1E293B",
+        )
+
+    ax.set_xlim(min(vals.min(), 0.0) - span * 0.24, max(vals.max(), 0.0) + span * 0.24)
+    ax.set_title(
+        f"Biggest Topic Share Shifts: {e0}-{e1} vs {l0}-{l1} (Percentage Points)",
+        fontsize=12,
+        fontweight="bold",
+        pad=10,
+    )
+    ax.set_xlabel("Share change (percentage points of active papers)")
+    ax.tick_params(axis="y", labelsize=8.8)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.grid(axis="x", linestyle="--", alpha=0.35)
+    ax.set_axisbelow(True)
+
+    fig.tight_layout(rect=(0.0, 0.04, 1.0, 1.0))
+    if is_partial_end:
+        end_day_mon = f"{max_dt.day} {max_dt.strftime('%b')}"
+        fig.text(
+            0.01,
+            0.005,
+            f"Note: comparison uses complete years ({e0}-{e1} vs {l0}-{l1}); partial {max_dt.year} (to {end_day_mon} {max_dt.year}) excluded.",
+            fontsize=8.5,
+            color="#64748B",
+        )
+    _save_fig(fig, out_path)
+    return fig
+
+
+def export_topic_counts_per_year(
+    df: pd.DataFrame,
+    topic_col: str | None = None,
+    date_col: str = "date",
+    topic_labels: dict[Any, Any] | None = None,
+    csv_path: str | Path = Path("reports/topic_counts_per_year.csv"),
+    noise_label: Any = -1,
+) -> pd.DataFrame:
+    """Build and save a topic-per-year counts table (including noise row and partial-year tag)."""
+    work, _, tcol, is_numeric, _ = _prepare_work_frame(
+        df=df,
+        topic_col=topic_col,
+        date_col=date_col,
+        exclude_noise=False,
+        noise_label=noise_label,
+    )
+    max_dt = work[date_col].max()
+    is_partial = _is_partial_period(max_dt, freq="Y")
+    partial_yr = int(max_dt.year) if is_partial else None
+
+    piv = work.groupby([tcol, "year"]).size().unstack(fill_value=0)
+    years = sorted(int(y) for y in piv.columns)
+    piv = piv[years]
+
+    noise_val = int(noise_label) if is_numeric and isinstance(noise_label, (int, np.integer)) else str(noise_label)
+    active_ids = [tid for tid in piv.index if tid != noise_val]
+    labels_map = _format_topic_labels(active_ids, work, tcol, is_numeric, topic_labels)
+
+    out = piv.copy()
+    out["total"] = out.sum(axis=1)
+    # Sort active topics by total docs descending, place noise row at the bottom if present
+    active_part = out.loc[active_ids].sort_values("total", ascending=False)
+    if noise_val in out.index:
+        out = pd.concat([active_part, out.loc[[noise_val]]])
+    else:
+        out = active_part
+
+    year_renames = {
+        y: (f"{y}_partial" if partial_yr is not None and y == partial_yr else str(y))
+        for y in years
+    }
+    out = out.rename(columns=year_renames).reset_index().rename(columns={tcol: "topic_id"})
+    out.insert(
+        1,
+        "label",
+        [
+            "Noise (-1)" if tid == noise_val else labels_map.get(tid, str(tid))
+            for tid in out["topic_id"]
+        ],
+    )
+
+    csv_out = Path(csv_path)
+    csv_out.parent.mkdir(parents=True, exist_ok=True)
+    out.to_csv(csv_out, index=False)
+    return out
+
+
 def export_trend_table(
     trends: dict[str, Any],
     csv_path: str | Path = Path("reports/topic_trends_summary.csv"),
@@ -746,6 +871,7 @@ def _build_cli() -> argparse.ArgumentParser:
     parser.add_argument("--keep-partial-year", action="store_true", help="Keep incomplete trailing year in yearly plots.")
     parser.add_argument("--figures-dir", type=Path, default=Path("reports/figures"))
     parser.add_argument("--table-out", type=Path, default=Path("reports/topic_trends_summary.csv"))
+    parser.add_argument("--counts-out", type=Path, default=Path("reports/topic_counts_per_year.csv"))
     parser.add_argument("--tex-out", type=Path, default=Path("reports/topic_trends_top.tex"))
     return parser
 
@@ -768,11 +894,19 @@ def main() -> None:
 
     q_path = args.figures_dir / "trends_quarterly_counts.png"
     y_path = args.figures_dir / "trends_yearly_share.png"
+    b_path = args.figures_dir / "trends_rising_falling_bar.png"
     plot_quarterly_counts(trends, top_k=args.top_k, out_path=q_path)
     plot_yearly_share_trends(trends, top_n=args.top_n, out_path=y_path)
+    plot_rising_falling_bar(trends, top_n=max(args.top_n, 8), out_path=b_path)
     plt.close("all")
 
     csv_path = export_trend_table(trends, csv_path=args.table_out, tex_path=args.tex_out, top_n=args.top_n)
+    export_topic_counts_per_year(
+        df,
+        topic_col=args.topic_col,
+        topic_labels=labels,
+        csv_path=args.counts_out,
+    )
 
     meta = trends["meta"]
     noise = trends["noise_summary"]
@@ -780,8 +914,8 @@ def main() -> None:
         f"[viz] Processed {meta['n_docs']:,} docs ({meta['n_active_docs']:,} active, "
         f"{noise['noise_share_pct']:.1f}% noise) across {meta['n_topics']} topics."
     )
-    print(f"[viz] Saved figures -> {q_path}, {y_path}")
-    print(f"[viz] Saved summary table -> {csv_path}")
+    print(f"[viz] Saved figures -> {q_path}, {y_path}, {b_path}")
+    print(f"[viz] Saved tables -> {csv_path}, {args.counts_out}")
     print("\nTop rising topics:")
     print(trends["rising"].head(args.top_n)[["topic_id", "label", "early_share_pct", "late_share_pct", "share_change_pp"]].to_string(index=False))
     print("\nTop falling topics:")
