@@ -1,0 +1,49 @@
+{
+  "run_uid": "arek1-20261130T134431Z-4a4d",
+  "run_name": "approach_a_run_5",
+  "method": "approach_a",
+  "approach": "A",
+  "user": "arek1",
+  "started_at": "2026-11-30T13:44:31.351491+00:00",
+  "git_hash": "c6a945e",
+  "seed": 42,
+  "split": "split_v1",
+  "status": "FINISHED",
+  "params": {
+    "k": 0,
+    "fit_fn": "fit_approach_a",
+    "scorer": "evaluate_run",
+    "encoder": "all-MiniLM-L6-v2",
+    "umap_n_neighbors": 30,
+    "umap_n_components": 5,
+    "umap_min_dist": 0.0,
+    "min_cluster_size": 800,
+    "min_samples": 80,
+    "seed": 42,
+    "stage": "val_sweep",
+    "split": "split_v1"
+  },
+  "metrics": {
+    "val_npmi": 0.22366235182964123,
+    "val_diversity": 0.7547169811320755,
+    "val_silhouette": 0.5638601779937744,
+    "n_topics": 53.0,
+    "noise_share": 0.29266702878870177,
+    "nmi_category": 0.2476407319190893,
+    "val_gensim_npmi": 0.13269342886707808,
+    "ari_category": 0.010023407042768497,
+    "train_dbcv": 0.3374,
+    "train_noise_share": 0.2837,
+    "runtime_s": 115.5
+  },
+  "tags": {
+    "method": "approach_a",
+    "approach": "A",
+    "split": "split_v1",
+    "user": "arek1",
+    "git_hash": "c6a945e",
+    "run_uid": "arek1-20261130T134431Z-4a4d",
+    "custom_run_id": "approach_a_run_5"
+  },
+  "artifacts": []
+}
