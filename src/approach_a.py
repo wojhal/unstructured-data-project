@@ -1,27 +1,29 @@
 """Approach A: Sentence Embeddings + UMAP (5D) + HDBSCAN + c-TF-IDF (T9).
 
-Fully compatible with `src.experiment.run_experiment`:
+Compatible with `src.experiment.run_experiment`:
 - Exposes `fit_approach_a(train_texts, k)` and `make_approach_a_fit_fn(...)`,
   returning `(topics_words, train_labels, predictor)`.
-- Uses precomputed MiniLM embeddings from `data/interim/embeddings/` (with
-  automatic SentenceTransformer fallback for unseen texts) so `run_experiment`
-  does not re-encode the corpus on CPU.
+- Loads precomputed MiniLM embeddings from `data/interim/embeddings/` (with
+  SentenceTransformer fallback for unseen texts) so `run_experiment` does not
+  re-encode the corpus on CPU.
 - Fits 5D UMAP and HDBSCAN strictly on TRAIN embeddings (`prediction_data=True`),
   and places held-out VAL/TEST documents via `umap.transform` +
   `hdbscan.approximate_predict` (never refitting on val/test).
 - Computes BERTopic-style Class-based TF-IDF (c-TF-IDF) keywords strictly on
-  TRAIN documents (10 unigram keywords per topic, noise `-1` excluded).
-- `predictor.features(texts)` returns the 5D UMAP coordinates (cached from
-  `predict` when called on the same split) for silhouette scoring in
-  `src.evaluation.evaluate_run`.
-- Includes helpers for 2D UMAP visualization, representative documents, and
-  noise error analysis for `notebooks/03_approach_a.ipynb`.
+  TRAIN documents (top 10 letter-only unigrams per topic, noise `-1` excluded).
+- Maps any dropped/unknown cluster IDs not present in `topics_words` to `-1`
+  in `predict_with_probs`, keeping exports consistent with keyword JSONs.
+- Exposes `predictor.features(texts)` (5D UMAP coordinates for silhouette) and
+  `predictor.extra_metrics` (`train_dbcv` for DBCV relative validity and
+  `train_noise_share`) for `src.experiment.run_experiment`.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import random
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,20 +35,11 @@ from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, CountVectorizer
 from sklearn.metrics.pairwise import cosine_distances
 
 from src.data import load_with_splits
+from src.features import DEFAULT_CACHE_DIR, DEFAULT_MODEL, get_device, load_cached_embeddings
 
 DEFAULT_INTERIM_PARQUET = Path("data/interim/arxiv_cs_lg_2018.parquet")
 DEFAULT_SAMPLE_PARQUET = Path("data/sample/arxiv_cs_lg_sample_5k.parquet")
 DEFAULT_SPLIT_CSV = Path("data/splits/split_ids.csv")
-
-
-def _set_seed(seed: int = 42) -> None:
-    import os
-    import random
-
-    random.seed(seed)
-    os.environ["PYTHONHASHSEED"] = str(seed)
-    np.random.seed(seed)
-from src.features import DEFAULT_CACHE_DIR, DEFAULT_MODEL, get_device, load_cached_embeddings
 
 DEFAULT_SEED = 42
 NOISE_LABEL = -1
@@ -55,6 +48,12 @@ KEYWORDS_PER_TOPIC = 10
 # Extra stop words: "math" comes from the [MATH] placeholder inserted by src/data.py
 CTFIDF_EXTRA_STOP_WORDS = frozenset({"math"})
 CTFIDF_STOP_WORDS = sorted(ENGLISH_STOP_WORDS | CTFIDF_EXTRA_STOP_WORDS)
+
+
+def _set_seed(seed: int = DEFAULT_SEED) -> None:
+    random.seed(seed)
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    np.random.seed(seed)
 
 
 def _text_key(text: str) -> bytes:
@@ -80,10 +79,9 @@ def _batch_fingerprint(texts: Sequence[str]) -> bytes:
 class EmbeddingLookup:
     """Maps `clean_abstract` strings to precomputed L2-normalized float32 vectors.
 
-    Builds a lightweight hash index from `load_with_splits(parquet, split_ids)`
-    aligned with `embeddings_<model>.npy` and `embeddings_<model>_ids.npy`.
-    Any texts not present in the cache are encoded on the fly with
-    SentenceTransformer so the pipeline still works on arbitrary subsets or tests.
+    Builds a hash index from `load_with_splits(parquet, split_ids)` aligned with
+    `embeddings_<model>.npy` and `embeddings_<model>_ids.npy`. Uncached texts are
+    encoded on the fly with SentenceTransformer as a fallback.
     """
 
     def __init__(
@@ -91,7 +89,7 @@ class EmbeddingLookup:
         model_name: str = DEFAULT_MODEL,
         cache_dir: str | Path = DEFAULT_CACHE_DIR,
         data_path: str | Path = DEFAULT_INTERIM_PARQUET,
-        split_path: str | Path = DEFAULT_SPLIT_CSV,
+        split_path: str | Path | None = DEFAULT_SPLIT_CSV,
         device: str | None = None,
         batch_size: int = 128,
     ) -> None:
@@ -135,7 +133,6 @@ class EmbeddingLookup:
         else:
             df = pd.read_parquet(self.data_path)
 
-        # Align cached embeddings to df row order using saved IDs
         df_ids = df["id"].astype(str).to_numpy()
         if emb_ids is not None:
             emb_ids_str = np.asarray(emb_ids, dtype=str)
@@ -220,7 +217,7 @@ class EmbeddingLookup:
         return out
 
 
-# Module-level default store so repeated run_experiment calls reuse the same RAM index
+# Process-wide default store so repeated run_experiment calls reuse the same RAM index
 _DEFAULT_LOOKUP: EmbeddingLookup | None = None
 
 
@@ -228,7 +225,7 @@ def get_default_lookup(
     model_name: str = DEFAULT_MODEL,
     cache_dir: str | Path = DEFAULT_CACHE_DIR,
     data_path: str | Path = DEFAULT_INTERIM_PARQUET,
-    split_path: str | Path = DEFAULT_SPLIT_CSV,
+    split_path: str | Path | None = DEFAULT_SPLIT_CSV,
 ) -> EmbeddingLookup:
     """Return (or initialize) a reusable process-wide EmbeddingLookup."""
     global _DEFAULT_LOOKUP
@@ -326,8 +323,10 @@ def extract_ctfidf_keywords(
         - f_t is the total frequency of term t across all non-noise clusters,
         - A is the average number of tokens per cluster.
 
-    Uses lowercase unigram tokens matching `src/evaluation.py` NPMI tokenization
-    and excludes noise cluster `-1`.
+    Uses lowercase letters-only unigram tokens (`[a-zA-Z]{2,}`), excluding
+    noise cluster `-1` and the `"math"` placeholder. Note that this letters-only
+    tokenization is stricter than the NPMI tokenizer in `src/evaluation.py`
+    (which may retain alphanumeric tokens or different punctuation splits).
     """
     labels_arr = np.asarray(labels, dtype=int)
     frame = pd.DataFrame({"text": [str(t) for t in texts], "cluster": labels_arr})
@@ -390,14 +389,18 @@ class ApproachAPredictor:
 
     Provides:
     - `predict(texts) -> np.ndarray` of topic IDs via `umap.transform` +
-      `hdbscan.approximate_predict`.
+      `hdbscan.approximate_predict`, mapping any ID absent from `valid_ids` to `-1`.
     - `features(texts) -> np.ndarray` of 5D UMAP coordinates for silhouette scoring.
+    - `extra_metrics: dict` with `train_dbcv` (DBCV relative validity) and
+      `train_noise_share`, logged automatically by `src.experiment.run_experiment`.
     - `predict_with_probs(texts) -> (labels, probabilities, emb_5d)` for analysis.
     """
 
     umap_5d: Any
     clusterer: Any
-    embedding_lookup: EmbeddingLookup
+    embedding_lookup: Any
+    valid_ids: set[int] | None = None
+    extra_metrics: dict[str, Any] = field(default_factory=dict)
     params: dict[str, Any] = field(default_factory=dict)
     _transform_cache: dict[bytes, np.ndarray] = field(default_factory=dict, repr=False)
 
@@ -424,11 +427,23 @@ class ApproachAPredictor:
 
         emb_5d = self._transform_5d(texts)
         labels, probs = hdbscan.approximate_predict(self.clusterer, emb_5d)
-        return (
-            np.asarray(labels, dtype=np.int32),
-            np.asarray(probs, dtype=np.float32),
-            emb_5d,
-        )
+        labels_arr = np.asarray(labels, dtype=np.int32)
+        probs_arr = np.asarray(probs, dtype=np.float32)
+
+        if self.valid_ids is not None:
+            if not self.valid_ids:
+                labels_arr = np.full_like(labels_arr, NOISE_LABEL)
+                probs_arr = np.zeros_like(probs_arr)
+            else:
+                keep_mask = np.isin(labels_arr, list(self.valid_ids))
+                labels_arr = np.where(keep_mask, labels_arr, NOISE_LABEL).astype(
+                    np.int32, copy=False
+                )
+                probs_arr = np.where(keep_mask, probs_arr, 0.0).astype(
+                    np.float32, copy=False
+                )
+
+        return labels_arr, probs_arr, emb_5d
 
     def predict(self, texts: Sequence[str]) -> np.ndarray:
         """Return topic IDs (`-1` for noise) for new documents without refitting."""
@@ -502,7 +517,7 @@ class UMAPSweepCache:
 def _default_min_cluster_size(n_train: int) -> int:
     """Heuristic default when `fit_approach_a` is called without an explicit mcs."""
     if n_train >= 100_000:
-        return 300
+        return 500
     if n_train >= 20_000:
         return 100
     return max(20, int(round(n_train * 0.015)))
@@ -520,19 +535,11 @@ def make_approach_a_fit_fn(
     model_name: str = DEFAULT_MODEL,
     cache_dir: str | Path = DEFAULT_CACHE_DIR,
     data_path: str | Path = DEFAULT_INTERIM_PARQUET,
-    split_path: str | Path = DEFAULT_SPLIT_CSV,
+    split_path: str | Path | None = DEFAULT_SPLIT_CSV,
     seed: int = DEFAULT_SEED,
     umap_cache: UMAPSweepCache | None = None,
 ) -> Callable[[Sequence[str], int], tuple[dict[int, list[str]], np.ndarray, ApproachAPredictor]]:
-    """Create a `fit_fn(train_texts, k)` compatible with `src.experiment.run_experiment`.
-
-    Example:
-        from src.approach_a import make_approach_a_fit_fn
-        from src.experiment import run_experiment
-
-        fit_fn = make_approach_a_fit_fn(min_cluster_size=200)
-        res = run_experiment("approach_a", "A", fit_fn, k=0, params={"min_cluster_size": 200})
-    """
+    """Create a `fit_fn(train_texts, k)` compatible with `src.experiment.run_experiment`."""
 
     def fit_approach_a_configured(
         train_texts: Sequence[str],
@@ -597,14 +604,9 @@ def make_approach_a_fit_fn(
             cluster_selection_method=cluster_selection_method,
         )
         train_labels = np.asarray(clusterer.labels_, dtype=np.int32)
-        n_topics = int(len([c for c in np.unique(train_labels) if c != NOISE_LABEL]))
-        train_noise = float((train_labels == NOISE_LABEL).mean())
-        dbcv = float(getattr(clusterer, "relative_validity_", float("nan")))
-        print(
-            f"[approach_a] HDBSCAN (mcs={eff_mcs}, min_samples={eff_min_samples}): "
-            f"n_topics={n_topics}, train_noise={train_noise:.2%}, "
-            f"DBCV={dbcv:.4f} ({time.perf_counter() - t_hdb:.1f}s)"
-        )
+        n_raw_topics = int(len([c for c in np.unique(train_labels) if c != NOISE_LABEL]))
+        raw_dbcv = float(getattr(clusterer, "relative_validity_", float("nan")))
+        dbcv_val = round(raw_dbcv, 4) if not np.isnan(raw_dbcv) else None
 
         topics_words = extract_ctfidf_keywords(
             train_texts,
@@ -612,15 +614,33 @@ def make_approach_a_fit_fn(
             top_n=top_n_keywords,
         )
 
-        # If any cluster had zero surviving keywords (rare edge case), drop it to noise
+        # Drop any cluster with zero surviving keywords to noise (-1) on train AND val/test
         valid_ids = set(topics_words.keys())
-        if len(valid_ids) < n_topics:
-            train_labels = np.where(np.isin(train_labels, list(valid_ids)), train_labels, NOISE_LABEL)
+        if len(valid_ids) < n_raw_topics:
+            if valid_ids:
+                train_labels = np.where(
+                    np.isin(train_labels, list(valid_ids)), train_labels, NOISE_LABEL
+                ).astype(np.int32, copy=False)
+            else:
+                train_labels = np.full_like(train_labels, NOISE_LABEL)
+
+        train_noise = round(float((train_labels == NOISE_LABEL).mean()), 4)
+        extra_metrics: dict[str, Any] = {
+            "train_dbcv": dbcv_val,
+            "train_noise_share": train_noise,
+        }
+        print(
+            f"[approach_a] HDBSCAN (mcs={eff_mcs}, min_samples={eff_min_samples}): "
+            f"n_topics={len(valid_ids)}, train_noise={train_noise:.2%}, "
+            f"DBCV (relative validity)={raw_dbcv:.4f} ({time.perf_counter() - t_hdb:.1f}s)"
+        )
 
         predictor = ApproachAPredictor(
             umap_5d=umap_5d,
             clusterer=clusterer,
             embedding_lookup=lookup,
+            valid_ids=valid_ids,
+            extra_metrics=extra_metrics,
             params={
                 "model_name": model_name,
                 "umap_n_neighbors": int(umap_n_neighbors),
@@ -630,8 +650,8 @@ def make_approach_a_fit_fn(
                 "min_cluster_size": int(eff_mcs),
                 "min_samples": int(eff_min_samples),
                 "cluster_selection_method": cluster_selection_method,
-                "train_noise_share": round(train_noise, 4),
-                "train_dbcv": round(dbcv, 4) if not np.isnan(dbcv) else None,
+                "train_noise_share": train_noise,
+                "train_dbcv": dbcv_val,
                 "seed": int(seed),
             },
             _transform_cache=shared_transform_cache,
@@ -656,7 +676,7 @@ def fit_approach_a(
 
 
 # ---------------------------------------------------------------------------
-# Analysis & Visualization Helpers (for notebooks/03_approach_a.ipynb)
+# Analysis & Visualization Helpers (for notebooks/03_deep_models.ipynb)
 # ---------------------------------------------------------------------------
 
 
@@ -680,7 +700,9 @@ def compute_umap_2d_coords(
     coords = np.empty((len(df), 2), dtype=np.float32)
     coords[train_mask] = np.asarray(reducer_2d.embedding_, dtype=np.float32)
     if (~train_mask).any():
-        coords[~train_mask] = np.asarray(reducer_2d.transform(embeddings[~train_mask]), dtype=np.float32)
+        coords[~train_mask] = np.asarray(
+            reducer_2d.transform(embeddings[~train_mask]), dtype=np.float32
+        )
     return coords
 
 
@@ -727,7 +749,7 @@ def analyze_noise_points(
 ) -> pd.DataFrame:
     """Measure cosine distance of HDBSCAN noise (`-1`) papers to nearest topic centroid.
 
-    Helps separate 'near-misses' (borderline documents close to a real topic) from
+    Separates 'near-misses' (borderline documents close to a real topic) from
     'true outliers' (genuinely atypical or cross-disciplinary abstracts).
     """
     labels_arr = np.asarray(labels, dtype=int)
@@ -770,6 +792,56 @@ def analyze_noise_points(
 # ---------------------------------------------------------------------------
 
 
+def select_best_config(
+    sweep_df: pd.DataFrame,
+    min_target_topics: int = 10,
+    max_target_topics: int = 45,
+    max_noise_share: float = 0.4,
+) -> pd.Series:
+    """Select the best validation sweep row subject to topic-count and noise-share caps.
+
+    Filters for `min_target_topics <= n_topics <= max_target_topics` AND
+    `noise_share <= max_noise_share`, then ranks by highest `val_npmi`
+    (tie-broken by lowest `noise_share`). Prints a clear warning if no
+    configuration satisfies both constraints before falling back.
+    """
+    in_topic_range = (sweep_df["n_topics"] >= min_target_topics) & (
+        sweep_df["n_topics"] <= max_target_topics
+    )
+    within_noise_cap = sweep_df["noise_share"].notna() & (
+        sweep_df["noise_share"] <= max_noise_share
+    )
+    eligible = sweep_df[in_topic_range & within_noise_cap]
+
+    if not eligible.empty:
+        candidates = eligible
+    else:
+        obs_topics = (int(sweep_df["n_topics"].min()), int(sweep_df["n_topics"].max()))
+        obs_noise = (
+            round(float(sweep_df["noise_share"].min()), 4),
+            round(float(sweep_df["noise_share"].max()), 4),
+        )
+        print(
+            f"\n[approach_a][WARNING] No sweep configuration met BOTH constraints "
+            f"(n_topics in [{min_target_topics}, {max_target_topics}] and "
+            f"noise_share <= {max_noise_share:.2f}). "
+            f"Observed ranges -> n_topics: {obs_topics}, noise_share: {obs_noise}. "
+            "Falling back to all configs (preferring lowest noise_share, then highest val_npmi). "
+            "Consider adjusting --mcs-grid."
+        )
+        return sweep_df.sort_values(
+            by=["noise_share", "val_npmi"],
+            ascending=[True, False],
+            na_position="last",
+        ).iloc[0]
+
+    return candidates.sort_values(
+        by=["val_npmi", "noise_share"],
+        ascending=[False, True],
+        na_position="last",
+    ).iloc[0]
+
+
 def run_approach_a_sweep_via_runner(
     mcs_grid: Sequence[int],
     data_path: str | Path = DEFAULT_INTERIM_PARQUET,
@@ -783,14 +855,16 @@ def run_approach_a_sweep_via_runner(
     run_final_test_export: bool = False,
     min_target_topics: int = 10,
     max_target_topics: int = 45,
+    max_noise_share: float = 0.4,
 ) -> tuple[pd.DataFrame, dict[str, Any] | None]:
     """Run a `min_cluster_size` validation sweep through `src.experiment.run_experiment`.
 
     Each grid point is logged as one run with `report_test=False, export=False`.
     If `run_final_test_export=True`, the best configuration on `val` (highest
-    `val_npmi` within `[min_target_topics, max_target_topics]`, tie-broken by
-    lowest `noise_share`) is evaluated once with `report_test=True, export=True`,
-    producing `reports/topics_approach_a.csv` and `reports/topic_keywords_approach_a.json`.
+    `val_npmi` within `[min_target_topics, max_target_topics]` and
+    `noise_share <= max_noise_share`) is evaluated once with
+    `report_test=True, export=True`, producing `reports/topics_approach_a.csv`
+    and `reports/topic_keywords_approach_a.json`.
     """
     from src.experiment import run_experiment
 
@@ -839,14 +913,12 @@ def run_approach_a_sweep_via_runner(
     final_res: dict[str, Any] | None = None
 
     if run_final_test_export and not sweep_df.empty:
-        in_range = sweep_df[
-            (sweep_df["n_topics"] >= min_target_topics)
-            & (sweep_df["n_topics"] <= max_target_topics)
-        ]
-        candidates = in_range if not in_range.empty else sweep_df
-        sort_cols = ["val_npmi", "noise_share"]
-        ascending = [False, True]
-        best_row = candidates.sort_values(by=sort_cols, ascending=ascending, na_position="last").iloc[0]
+        best_row = select_best_config(
+            sweep_df=sweep_df,
+            min_target_topics=min_target_topics,
+            max_target_topics=max_target_topics,
+            max_noise_share=max_noise_share,
+        )
         best_mcs = int(best_row["min_cluster_size"])
         best_min_samples = max(5, int(round(best_mcs * 0.1)))
 
@@ -905,7 +977,7 @@ def _build_cli() -> argparse.ArgumentParser:
     mode.add_argument(
         "--sample",
         action="store_true",
-        help="Run a fast 5k sample check via run_experiment (export=False, report_test=False).",
+        help="Run a fast 5k sample smoke test via run_experiment (export=False, report_test=False).",
     )
     mode.add_argument(
         "--full",
@@ -921,11 +993,20 @@ def _build_cli() -> argparse.ArgumentParser:
         type=int,
         nargs="+",
         default=None,
-        help="List of HDBSCAN min_cluster_size values (default: [40] for --sample, [150, 250, 400, 600] for --full).",
+        help=(
+            "List of HDBSCAN min_cluster_size values "
+            "(default: [40] for --sample, [250, 500, 800, 1200, 1800] for --full)."
+        ),
     )
     parser.add_argument("--n-neighbors", type=int, default=30)
     parser.add_argument("--n-components", type=int, default=5)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        "--max-noise-share",
+        type=float,
+        default=0.4,
+        help="Maximum validation noise_share allowed when selecting the best config (default: 0.4).",
+    )
     parser.add_argument(
         "--final-export",
         action="store_true",
@@ -950,7 +1031,7 @@ def main() -> None:
     elif is_sample:
         mcs_grid = [40]
     else:
-        mcs_grid = [150, 250, 400, 600]
+        mcs_grid = [250, 500, 800, 1200, 1800]
 
     if is_sample and args.final_export:
         raise ValueError("Refusing to export final reports/topics_approach_a.csv from a 5k sample run.")
@@ -965,6 +1046,7 @@ def main() -> None:
         cache_dir=args.cache_dir,
         seed=args.seed,
         run_final_test_export=args.final_export,
+        max_noise_share=args.max_noise_share,
     )
 
     print("\n=== Approach A Validation Sweep Summary ===")
