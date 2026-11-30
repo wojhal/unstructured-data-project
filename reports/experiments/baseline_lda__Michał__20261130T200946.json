@@ -1,0 +1,46 @@
+{
+  "run_uid": "Michał-20261130T200946Z-5696",
+  "run_name": "baseline_lda_run_8",
+  "method": "baseline_lda",
+  "approach": "baseline",
+  "user": "Michał",
+  "started_at": "2026-11-30T20:09:46.254111+00:00",
+  "git_hash": "6d8083c",
+  "seed": 42,
+  "split": "split_v1",
+  "status": "FINISHED",
+  "params": {
+    "k": 80,
+    "fit_fn": "fit_lda",
+    "scorer": "evaluate_run",
+    "seed": 42,
+    "split": "split_v1"
+  },
+  "metrics": {
+    "val_npmi": 0.14540871630194124,
+    "val_diversity": 0.69875,
+    "val_silhouette": -0.021474327503928844,
+    "n_topics": 80.0,
+    "noise_share": 0.0,
+    "nmi_category": 0.20045653896777876,
+    "val_gensim_npmi": 0.08759659446594545,
+    "ari_category": 0.011034898214342824,
+    "test_npmi": 0.1473732664101644,
+    "test_diversity": 0.69875,
+    "test_gensim_npmi": 0.08892150086597597,
+    "runtime_s": 1143.1
+  },
+  "tags": {
+    "method": "baseline_lda",
+    "approach": "baseline",
+    "split": "split_v1",
+    "user": "Michał",
+    "git_hash": "6d8083c",
+    "run_uid": "Michał-20261130T200946Z-5696",
+    "custom_run_id": "baseline_lda_run_8"
+  },
+  "artifacts": [
+    "topics_baseline_lda.csv",
+    "topic_keywords_baseline_lda.json"
+  ]
+}
