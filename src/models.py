@@ -13,13 +13,17 @@ class TopicPredictor:
     def __init__(self, vectorizer, model, kind):
         self.vectorizer = vectorizer
         self.model = model
-        self.kind = kind  # "lda" or "kmeans"
+        self.kind = kind
 
     def predict(self, texts):
-        X = self.vectorizer.transform(texts)  # transform only, never refit
+        X = self.vectorizer.transform(texts)
         if self.kind == "lda":
             return self.model.transform(X).argmax(axis=1)
         return self.model.predict(X)
+
+    def features(self, texts):
+        return self.vectorizer.transform(texts)
+
 
 # function to return n top words, reusable for different models
 
