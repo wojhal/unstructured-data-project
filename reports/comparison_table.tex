@@ -1,0 +1,12 @@
+\begin{table}
+\caption{Best run per method, selected on validation NPMI.}
+\label{tab:comparison}
+\begin{tabular}{lllllrrrrrrrrr}
+\toprule
+approach & method & run_name & user & split & n_topics & noise_share & val_npmi & test_npmi & val_diversity & test_diversity & val_silhouette & nmi_category & runtime_s \\
+\midrule
+baseline & baseline_kmeans & baseline_kmeans_run_4 & Michał & split_v1 & 10.000 & 0.000 & 0.189 & 0.189 & 0.730 & 0.730 & 0.007 & 0.143 & 254.400 \\
+baseline & baseline_lda & baseline_lda_run_6 & Michał & split_v1 & 50.000 & 0.000 & 0.133 & 0.133 & 0.678 & 0.678 & -0.016 & 0.195 & 848.500 \\
+\bottomrule
+\end{tabular}
+\end{table}

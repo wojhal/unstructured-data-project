@@ -1,7 +1,14 @@
 # Data (texts, images and audio are usually too large for GitHub)
-data/raw/
-data/interim/
-data/processed/
+data/raw/*
+!data/raw/.gitkeep
+data/interim/*
+!data/interim/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+mlruns/*
+!mlruns/.gitkeep
+
+.history/
 
 # Model checkpoints and weights
 models/
@@ -15,13 +22,13 @@ models/
 *.h5
 
 # Experiment tracking
-wandb/
 # mlruns/          # uncomment if logged artifacts become too large
 
 # Python
 __pycache__/
 *.pyc
 .env
+venv/
 
 # Jupyter checkpoints
 .ipynb_checkpoints/

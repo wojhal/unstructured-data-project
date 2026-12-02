@@ -1,0 +1,9 @@
+approach,method,run_name,user,params,best,n_topics,noise_share,val_npmi,test_npmi,val_diversity,test_diversity,val_silhouette,nmi_category,runtime_s
+baseline,baseline_kmeans,baseline_kmeans_run_4,Michał,"k=10, fit_fn=fit_kmeans_tfidf, scorer=evaluate_run",yes,10.0,0.0,0.1888682060008016,0.18883898114878298,0.73,0.73,0.006792835859118063,0.14297030758102167,254.4
+baseline,baseline_kmeans,baseline_kmeans_run_6,Michał,"k=50, fit_fn=fit_kmeans_tfidf, scorer=evaluate_run",,50.0,0.0,0.18031807968661206,0.18186952388973748,0.592,0.592,0.01107852235202107,0.17714360018686462,905.0
+baseline,baseline_kmeans,baseline_kmeans_run_5,Michał,"k=30, fit_fn=fit_kmeans_tfidf, scorer=evaluate_run",,30.0,0.0,0.1691284944170441,0.17033439475070844,0.64,0.64,0.009346664587587475,0.16420637391453427,592.6
+baseline,baseline_kmeans,baseline_kmeans_run_3,Michał,"k=20, fit_fn=fit_kmeans_tfidf, scorer=evaluate_run",,20.0,0.0,0.16687866020833714,0.1677862968311645,0.665,0.665,0.008134902640808038,0.16579056196843925,476.2
+baseline,baseline_lda,baseline_lda_run_6,Michał,"k=50, fit_fn=fit_lda, scorer=evaluate_run",yes,50.0,0.0,0.1330394229827221,0.13276052485057382,0.678,0.678,-0.015872863509797757,0.19507593287449948,848.5
+baseline,baseline_lda,baseline_lda_run_5,Michał,"k=30, fit_fn=fit_lda, scorer=evaluate_run",,30.0,0.0,0.1161078366106222,0.1141025962193383,0.68,0.68,-0.015007119763495717,0.1818969146006878,779.1
+baseline,baseline_lda,baseline_lda_run_3,Michał,"k=20, fit_fn=fit_lda, scorer=evaluate_run",,20.0,0.0,0.10156703104748417,0.10186277344777676,0.655,0.655,-0.006780244555204927,0.1822186819414621,806.2
+baseline,baseline_lda,baseline_lda_run_4,Michał,"k=10, fit_fn=fit_lda, scorer=evaluate_run",,10.0,0.0,0.09784725834114313,0.09886998579146317,0.67,0.67,-0.007045726668218421,0.17260335667614174,653.5
