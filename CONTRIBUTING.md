@@ -30,6 +30,9 @@ git push -u origin develop_{initials}   # then open a PR into develop
 - PR authors: pull requests to `develop` reviewed by Wojtek, Arek or Oliwier. Write on chat if you need merge accepted.
 
 ## Deadline
-- Gate 1, Sunday 29.11: Week 6 package on `develop` (data README, EDA, split, baseline, tracking).
-- Gate 2, Tuesday 1.12: Milestone 2 content, then feature freeze.
-- Wednesday 2.12: merge `develop` into `main`, tag `milestone-2`, rehearse.
+- [x] Gate 1, Sunday 29.11: Week 6 package on `develop` (data README, EDA, split, baseline, tracking).
+- [x] Gate 2, Tuesday 1.12: Milestone 2 content, then feature freeze.
+- [x] Wednesday 2.12: merge `develop` into `main`, tag `milestone-2`, rehearse.
+- [ ] Gate 3: results frozen and deck drafted (final comparison table, interpretability and error analysis, thesis papers classified).
+- [ ] Gate 4: freeze (`05_final_report.ipynb` runs top to bottom, README current, slides final and exported as PDF, demo works from a clean clone), then no new features.
+- [ ] Final merge: merge `develop` into `main` by pull request, tag `final`, and submit all materials 48 hours before the presentation.
