@@ -30,7 +30,7 @@ Split sizes:
 ### Models
 
 | Method | Representation | Clustering | Topic words |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- |
 | Baseline: LDA | Word counts (`CountVectorizer`) | Latent Dirichlet Allocation | Top words per topic |
 | Baseline: k-means | TF-IDF | k-means | Top TF-IDF words of each centroid |
 | Approach A | `all-MiniLM-L6-v2` sentence embeddings | 5D UMAP (cosine) + HDBSCAN | c-TF-IDF, 10 words per topic |
@@ -42,9 +42,9 @@ Split sizes:
    - **Topic labelling with an LLM:** not completed yet. It was cut to protect the core pipeline, and it is the natural next step.
 
 ## Compute Access
- 
-  - **Primary Compute:** Local CPU [e.g. Apple M1] 
-  - **Fallback Compute:** Google Colab Free Tier if local processing becomes too slow
+  - **Primary compute:** each team member's own laptop (CPU, or Apple MPS / CUDA where available). Everything except the embeddings runs locally. `src/features.py` picks CUDA, MPS or CPU automatically.
+  - **Fallback Compute:** Google Colab free tier for sentence embeddings. The results are cached to the shared Drive folder, and everyone else downloads them (see `DATA_STORAGE.md`).
+  - **Shared files:** large files such as the cleaned corpus and the embedding caches live on the team Drive, not in git.
   
 ## Team and roles
 
