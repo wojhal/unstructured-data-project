@@ -44,7 +44,7 @@ Split sizes:
 ## Compute Access
   - **Primary compute:** each team member's own laptop (CPU, or Apple MPS / CUDA where available). Everything except the embeddings runs locally. `src/features.py` picks CUDA, MPS or CPU automatically.
   - **Fallback Compute:** Google Colab free tier for sentence embeddings. The results are cached to the shared Drive folder, and everyone else downloads them (see `DATA_STORAGE.md`).
-  - **Shared files:** large files such as the cleaned corpus and the embedding caches live on the team Drive, not in git.
+  - **Shared files:** large files such as the cleaned corpus and the embedding caches live on the team Drive, not in git. Download `embeddings_all-MiniLM-L6-v2.npy`, `embeddings_all-mpnet-base-v2.npy`, and their matching `*_ids.npy` files from the shared Drive folder into `data/interim/embeddings/` (see `DATA_STORAGE.md` for the link and loading instructions).
   
 ## Team and roles
 

@@ -53,10 +53,14 @@ To compute embeddings on Google Colab (T4 GPU):
      --data "/content/drive/MyDrive/unstructured-data-project/arxiv_cs_lg_2018.parquet" \
      --split-ids data/splits/split_ids.csv \
      --model all-MiniLM-L6-v2 \
-     --cache-dir "/content/drive/MyDrive/unstructured-data-project/embeddings" \
+     --cache-dir "/content/drive/MyDrive/unstructured-data-project" \
      --batch-size 256 \
      --chunk-size 25000
    ```
    If the session is interrupted, run the same command again. It resumes from the saved chunks.
-4. For Approach B, reuse the same command with `--model all-mpnet-base-v2` or `--model allenai-specter`.
-5. Locally, download `embeddings_all-MiniLM-L6-v2.npy` and `embeddings_all-MiniLM-L6-v2_ids.npy` from the Drive folder and place them in `data/interim/embeddings/`. These files are not committed to git. Load them with `load_cached_embeddings()` from `src/features.py`.
+4. For Approach B and encoder tuning, reuse the same command with `--model all-mpnet-base-v2` (already computed and cached on the shared Drive) or `--model allenai-specter`.
+5. Locally, download the cached embedding pairs from the shared Drive folder and place them in `data/interim/embeddings/` (never commit them to git):
+   - **MiniLM (384D, float32):** `embeddings_all-MiniLM-L6-v2.npy` and `embeddings_all-MiniLM-L6-v2_ids.npy`
+   - **MPNet (768D, float32):** `embeddings_all-mpnet-base-v2.npy` and `embeddings_all-mpnet-base-v2_ids.npy`
+
+   Both caches are aligned 1:1 with `load_with_splits()` (276,155 rows). Load either model with `load_cached_embeddings(model_name=...)` from `src/features.py` (for example, `load_cached_embeddings("all-mpnet-base-v2")`).
