@@ -34,7 +34,7 @@ Split sizes:
 | Baseline: LDA | Word counts (`CountVectorizer`) | Latent Dirichlet Allocation | Top words per topic |
 | Baseline: k-means | TF-IDF | k-means | Top TF-IDF words of each centroid |
 | Approach A | `all-MiniLM-L6-v2` sentence embeddings | 5D UMAP (cosine) + HDBSCAN | c-TF-IDF, 10 words per topic |
-| Approach B | Second encoder embeddings | UMAP + k-means | c-TF-IDF, 10 words per topic |
+| Approach B | `all-mpnet-base-v2` sentence embeddings | UMAP + k-means | c-TF-IDF, 10 words per topic |
 
 ## Stretch 
 
